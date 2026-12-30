@@ -1,0 +1,437 @@
+#!/bin/bash
+# SupCraft fnOS lifecycle entry point.
+set -u
+
+APP_NAME="supcraft"
+APP_DIR="${TRIM_APPDEST:-/var/apps/${APP_NAME}/target}"
+DATA_DIR="${TRIM_PKGVAR:-/var/apps/${APP_NAME}/var}"
+TMP_DIR="${TRIM_PKGTMP:-${DATA_DIR}/tmp}"
+SOCKET="${APP_DIR}/app.sock"
+PID_FILE="${DATA_DIR}/app.pid"
+LOCK_DIR="${DATA_DIR}/app.lock"
+LOG_DIR="${DATA_DIR}/logs"
+LOG_FILE="${LOG_DIR}/server.log"
+LOG_MAX_BYTES="${SUPCRAFT_LOG_MAX_BYTES:-5242880}"
+LOG_KEEP="${SUPCRAFT_LOG_KEEP:-3}"
+BIN="${APP_DIR}/bin/SupCraft.Server"
+LOCK_HELD=0
+
+canonical_path() {
+    local target="$1" dir base resolved
+    if command -v readlink >/dev/null 2>&1; then
+        resolved="$(readlink -f "${target}" 2>/dev/null || true)"
+        if [ -n "${resolved}" ]; then
+            printf '%s\n' "${resolved}"
+            return 0
+        fi
+    fi
+    dir="$(cd "$(dirname "${target}")" 2>/dev/null && pwd)" || {
+        printf '%s\n' "${target}"
+        return 0
+    }
+    base="$(basename "${target}")"
+    printf '%s\n' "${dir}/${base}"
+}
+REAL_BIN="$(canonical_path "${BIN}")"
+
+log_msg() {
+    mkdir -p "${LOG_DIR}" 2>/dev/null || true
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" | tee -a "${LOG_FILE}" >/dev/null 2>&1 || true
+    printf '%s\n' "$*"
+}
+
+fail() {
+    log_msg "ERROR: $*"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$*" > "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
+    fi
+    exit 1
+}
+
+release_lock() {
+    if [ "${LOCK_HELD:-0}" = "1" ]; then
+        rm -rf "${LOCK_DIR}" 2>/dev/null || true
+        LOCK_HELD=0
+    fi
+}
+cleanup_on_exit() {
+    release_lock
+}
+trap 'cleanup_on_exit' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+acquire_lock() {
+    local owner="" attempts=0
+    mkdir -p "${DATA_DIR}" || return 1
+    while ! mkdir "${LOCK_DIR}" 2>/dev/null; do
+        owner=""
+        if [ -r "${LOCK_DIR}/pid" ]; then
+            owner="$(head -n 1 "${LOCK_DIR}/pid" 2>/dev/null | tr -d '[:space:]')"
+        fi
+        if [ -n "${owner}" ] && process_alive "${owner}"; then
+            log_msg "Another SupCraft lifecycle operation is already running (pid ${owner})."
+            return 1
+        fi
+        rm -rf "${LOCK_DIR}" 2>/dev/null || true
+        attempts=$((attempts + 1))
+        if [ "${attempts}" -gt 2 ]; then
+            log_msg "Unable to acquire lifecycle lock: ${LOCK_DIR}"
+            return 1
+        fi
+    done
+    printf '%s\n' "$$" > "${LOCK_DIR}/pid" 2>/dev/null || true
+    LOCK_HELD=1
+    return 0
+}
+
+read_pid() {
+    [ -r "${PID_FILE}" ] || return 0
+    head -n 1 "${PID_FILE}" 2>/dev/null | awk '{print $1}' | tr -d '[:space:]'
+}
+
+read_start_time() {
+    [ -r "${PID_FILE}" ] || return 0
+    head -n 1 "${PID_FILE}" 2>/dev/null | awk '{print $2}' | tr -d '[:space:]'
+}
+
+process_alive() {
+    local pid="$1"
+    [ -n "${pid}" ] || return 1
+    case "${pid}" in
+        *[!0-9]*) return 1 ;;
+    esac
+    kill -0 "${pid}" 2>/dev/null
+}
+
+proc_start_time() {
+    local pid="$1"
+    [ -r "/proc/${pid}/stat" ] || return 0
+    awk '{ line=$0; sub(/^.*\) /, "", line); split(line, fields, " "); print fields[20] }' "/proc/${pid}/stat" 2>/dev/null || true
+}
+
+proc_exe() {
+    local pid="$1" exe=""
+    if [ -L "/proc/${pid}/exe" ]; then
+        exe="$(readlink "/proc/${pid}/exe" 2>/dev/null || true)"
+        exe="${exe% (deleted)}"
+    fi
+    printf '%s' "${exe}"
+}
+
+child_alive() {
+    local pid="$1" expected_start="${2:-}" exe="" actual_start=""
+    process_alive "${pid}" || return 1
+    if [ -d "/proc/${pid}" ]; then
+        actual_start="$(proc_start_time "${pid}")"
+        if [ -n "${expected_start}" ] && [ -n "${actual_start}" ] && [ "${expected_start}" != "${actual_start}" ]; then
+            return 1
+        fi
+        exe="$(proc_exe "${pid}")"
+        [ -n "${exe}" ] || return 1
+    fi
+    return 0
+}
+
+is_our_process() {
+    local pid="$1" expected_start="${2:-}" exe="" actual_start="" cmdline=""
+    [ -n "${pid}" ] || return 1
+    case "${pid}" in
+        *[!0-9]*) return 1 ;;
+    esac
+    [ "${pid}" -gt 1 ] || return 1
+    process_alive "${pid}" || return 1
+    if [ -d "/proc/${pid}" ]; then
+        exe="$(proc_exe "${pid}")"
+        [ -n "${exe}" ] || return 1
+        if [ "${exe}" != "${REAL_BIN}" ] && [ "${exe}" != "${BIN}" ]; then
+            [ "$(canonical_path "${exe}")" = "${REAL_BIN}" ] || return 1
+        fi
+        actual_start="$(proc_start_time "${pid}")"
+        if [ -n "${expected_start}" ] && [ -n "${actual_start}" ] && [ "${expected_start}" != "${actual_start}" ]; then
+            return 1
+        fi
+        return 0
+    fi
+    if command -v ps >/dev/null 2>&1; then
+        cmdline="$(ps -p "${pid}" -o command= 2>/dev/null || true)"
+        case "${cmdline}" in
+            *"${BIN}"*) return 0 ;;
+        esac
+    fi
+    return 1
+}
+
+rotate_logs() {
+    local size="" i=""
+    mkdir -p "${LOG_DIR}" 2>/dev/null || return 0
+    [ -f "${LOG_FILE}" ] || return 0
+    size="$(wc -c < "${LOG_FILE}" 2>/dev/null | tr -d '[:space:]')"
+    case "${size}" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "${size}" -ge "${LOG_MAX_BYTES}" ] || return 0
+    case "${LOG_KEEP}" in
+        ''|*[!0-9]*) LOG_KEEP=3 ;;
+    esac
+    if [ "${LOG_KEEP}" -gt 0 ]; then
+        i="${LOG_KEEP}"
+        while [ "${i}" -gt 1 ]; do
+            if [ -f "${LOG_FILE}.$((i - 1))" ]; then
+                mv -f "${LOG_FILE}.$((i - 1))" "${LOG_FILE}.${i}" 2>/dev/null || true
+            fi
+            i=$((i - 1))
+        done
+        mv -f "${LOG_FILE}" "${LOG_FILE}.1" 2>/dev/null || true
+    else
+        rm -f "${LOG_FILE}" 2>/dev/null || true
+    fi
+    : > "${LOG_FILE}" 2>/dev/null || true
+}
+
+status() {
+    local pid="" start=""
+    pid="$(read_pid)"
+    start="$(read_start_time)"
+    is_our_process "${pid}" "${start}" || return 1
+    [ -S "${SOCKET}" ] || return 1
+    return 0
+}
+
+write_fontconfig() {
+    mkdir -p "${DATA_DIR}/cache/fontconfig" || return 1
+    local config="${DATA_DIR}/fonts.conf"
+    local builtin="${DATA_DIR}/fonts-builtin.conf"
+    {
+        printf '%s\n' '<?xml version="1.0"?>'
+        printf '%s\n' '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+        printf '%s\n' '<fontconfig>'
+        printf '%s\n' '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
+        printf '  <cachedir>%s</cachedir>\n' "${DATA_DIR}/cache/fontconfig"
+        printf '%s\n' '</fontconfig>'
+    } > "${config}" || return 1
+    {
+        printf '%s\n' '<?xml version="1.0"?>'
+        printf '%s\n' '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+        printf '%s\n' '<fontconfig>'
+        printf '%s\n' '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>'
+        printf '  <dir>%s</dir>\n' "${APP_DIR}/fonts"
+        printf '  <cachedir>%s</cachedir>\n' "${DATA_DIR}/cache/fontconfig"
+        printf '%s\n' '  <alias>'
+        printf '%s\n' '    <family>sans-serif</family>'
+        printf '%s\n' '    <prefer>'
+        printf '%s\n' '      <family>Noto Sans CJK SC</family>'
+        printf '%s\n' '    </prefer>'
+        printf '%s\n' '  </alias>'
+        printf '%s\n' '  <match target="pattern">'
+        printf '%s\n' '    <test name="lang" compare="contains">'
+        printf '%s\n' '      <string>zh</string>'
+        printf '%s\n' '    </test>'
+        printf '%s\n' '    <edit name="family" mode="prepend" binding="weak">'
+        printf '%s\n' '      <string>Noto Sans CJK SC</string>'
+        printf '%s\n' '    </edit>'
+        printf '%s\n' '  </match>'
+        printf '%s\n' '</fontconfig>'
+    } > "${builtin}" || return 1
+    export FONTCONFIG_FILE="${config}"
+    export SUPCRAFT_FONTCONFIG_BUILTIN="${builtin}"
+}
+
+stop_pid_verified() {
+    local pid="$1" start="$2" count=0
+    kill -TERM "${pid}" 2>/dev/null || true
+    while is_our_process "${pid}" "${start}" && [ "${count}" -lt 30 ]; do
+        sleep 1
+        count=$((count + 1))
+    done
+    if is_our_process "${pid}" "${start}"; then
+        kill -KILL "${pid}" 2>/dev/null || true
+        count=0
+        while is_our_process "${pid}" "${start}" && [ "${count}" -lt 5 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+    fi
+    if ! is_our_process "${pid}" "${start}"; then
+        wait "${pid}" 2>/dev/null || true
+        return 0
+    fi
+    return 1
+}
+
+start_locked() {
+    local pid="" start="" count=0 wait_count=0 child_pid="" child_start="" pid_tmp=""
+    pid="$(read_pid)"
+    start="$(read_start_time)"
+    if is_our_process "${pid}" "${start}"; then
+        if [ -S "${SOCKET}" ]; then
+            log_msg "SupCraft is already running (pid ${pid})."
+            return 0
+        fi
+        while [ "${wait_count}" -lt 10 ]; do
+            if [ -S "${SOCKET}" ]; then
+                log_msg "SupCraft is already running (pid ${pid})."
+                return 0
+            fi
+            if ! is_our_process "${pid}" "${start}"; then
+                break
+            fi
+            sleep 1
+            wait_count=$((wait_count + 1))
+        done
+        if is_our_process "${pid}" "${start}"; then
+            log_msg "SupCraft process ${pid} is running but socket ${SOCKET} is not ready; refusing to start a duplicate."
+            return 1
+        fi
+    fi
+    rm -f "${PID_FILE}" 2>/dev/null || true
+    [ -x "${BIN}" ] || fail "server binary not found or not executable: ${BIN}"
+    mkdir -p "${DATA_DIR}" "${TMP_DIR}" "${LOG_DIR}" "${DATA_DIR}/cache" || fail "unable to create data directories"
+    rotate_logs
+    rm -f "${SOCKET}" 2>/dev/null || true
+
+    unset SUPCRAFT_DEV SUPCRAFT_DEV_ROOTS SUPCRAFT_PORT
+    unset ASPNETCORE_ENVIRONMENT DOTNET_ENVIRONMENT
+    unset SUPCRAFT_APP_DIR SUPCRAFT_DATA_DIR
+    export ASPNETCORE_ENVIRONMENT=Production
+    export DOTNET_ENVIRONMENT=Production
+    export TRIM_APPDEST="${APP_DIR}"
+    export TRIM_PKGVAR="${DATA_DIR}"
+    export SUPCRAFT_WEB_ROOT="${APP_DIR}/www"
+    export SUPCRAFT_BUILTIN_FONTS="${APP_DIR}/fonts"
+    export SUPCRAFT_TOOLCHAIN="${APP_DIR}/tools/toolchain.json"
+    export SUPCRAFT_SOCKET="${SOCKET}"
+    export TMPDIR="${TMP_DIR}"
+    export XDG_CACHE_HOME="${DATA_DIR}/cache"
+    export NUMBA_CACHE_DIR="${DATA_DIR}/cache/numba"
+    export PYTHONUNBUFFERED=1
+    export PYTHONIOENCODING=utf-8
+    export PYTHONUTF8=1
+    export LANG="${LANG:-C.UTF-8}"
+    export LC_ALL="${LC_ALL:-C.UTF-8}"
+    if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+        export LD_LIBRARY_PATH="${APP_DIR}/lib:${APP_DIR}/bin:${LD_LIBRARY_PATH}"
+    else
+        export LD_LIBRARY_PATH="${APP_DIR}/lib:${APP_DIR}/bin"
+    fi
+    write_fontconfig || fail "unable to generate fontconfig file"
+    umask 002
+    log_msg "Starting SupCraft: ${BIN} (socket ${SOCKET})"
+    nohup "${BIN}" >> "${LOG_FILE}" 2>&1 < /dev/null &
+    child_pid=$!
+    child_start="$(proc_start_time "${child_pid}")"
+    pid_tmp="${PID_FILE}.tmp.$$"
+    if ! printf '%s %s\n' "${child_pid}" "${child_start}" > "${pid_tmp}" 2>/dev/null || ! mv -f "${pid_tmp}" "${PID_FILE}" 2>/dev/null; then
+        rm -f "${pid_tmp}" 2>/dev/null || true
+        kill -TERM "${child_pid}" 2>/dev/null || true
+        wait "${child_pid}" 2>/dev/null || true
+        rm -f "${SOCKET}" 2>/dev/null || true
+        fail "unable to write pid file: ${PID_FILE}"
+    fi
+    while [ "${count}" -lt 30 ]; do
+        if ! child_alive "${child_pid}" "${child_start}"; then
+            wait "${child_pid}" 2>/dev/null || true
+            rm -f "${PID_FILE}" "${SOCKET}" 2>/dev/null || true
+            log_msg "Server exited during startup; see ${LOG_FILE}"
+            return 1
+        fi
+        if [ -S "${SOCKET}" ]; then
+            chmod 0660 "${SOCKET}" 2>/dev/null || true
+            log_msg "SupCraft started (pid ${child_pid})."
+            return 0
+        fi
+        sleep 1
+        count=$((count + 1))
+    done
+    log_msg "Timed out waiting for socket ${SOCKET}; stopping pid ${child_pid}."
+    if stop_pid_verified "${child_pid}" "${child_start}"; then
+        rm -f "${PID_FILE}" 2>/dev/null || true
+        rm -f "${SOCKET}" 2>/dev/null || true
+        log_msg "Failed to start SupCraft: timed out waiting for socket ${SOCKET}"
+    else
+        log_msg "ERROR: timed-out server pid ${child_pid} could not be stopped; keeping ${PID_FILE}"
+    fi
+    return 1
+}
+
+start() {
+    local rc=0
+    acquire_lock || return 1
+    if ! start_locked; then
+        rc=1
+    fi
+    release_lock
+    return "${rc}"
+}
+
+stop_locked() {
+    local pid="" start="" count=0
+    pid="$(read_pid)"
+    start="$(read_start_time)"
+    if [ -z "${pid}" ]; then
+        log_msg "SupCraft is not running."
+        return 0
+    fi
+    if ! is_our_process "${pid}" "${start}"; then
+        log_msg "Ignoring stale pid file (pid ${pid} is not this SupCraft service)."
+        rm -f "${PID_FILE}" 2>/dev/null || true
+        log_msg "SupCraft is not running."
+        return 0
+    fi
+    log_msg "Stopping SupCraft (pid ${pid})..."
+    kill -TERM "${pid}" 2>/dev/null || true
+    while is_our_process "${pid}" "${start}" && [ "${count}" -lt 30 ]; do
+        sleep 1
+        count=$((count + 1))
+    done
+    if is_our_process "${pid}" "${start}"; then
+        log_msg "Process did not stop; sending KILL."
+        kill -KILL "${pid}" 2>/dev/null || true
+        count=0
+        while is_our_process "${pid}" "${start}" && [ "${count}" -lt 5 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+    fi
+    if is_our_process "${pid}" "${start}"; then
+        log_msg "ERROR: unable to stop SupCraft (pid ${pid})."
+        return 1
+    fi
+    rm -f "${PID_FILE}" 2>/dev/null || true
+    rm -f "${SOCKET}" 2>/dev/null || true
+    log_msg "SupCraft stopped."
+    return 0
+}
+
+stop() {
+    local rc=0
+    acquire_lock || return 1
+    if ! stop_locked; then
+        rc=1
+    fi
+    release_lock
+    return "${rc}"
+}
+
+restart() {
+    stop || true
+    start
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart|reload) restart ;;
+    status)
+        if status; then
+            echo "running (pid $(read_pid))"
+            exit 0
+        fi
+        echo "stopped"
+        exit 1
+        ;;
+    *)
+        echo "usage: $0 {start|stop|restart|status}" >&2
+        exit 1
+        ;;
+esac

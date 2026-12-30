@@ -1,0 +1,5 @@
+{
+  "renderer": "render.sh",
+  "encoder": "encode.sh",
+  "quantizer": "lib/libimagequant.so"
+}

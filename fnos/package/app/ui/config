@@ -1,0 +1,17 @@
+{
+  ".url": {
+    "supcraft.main": {
+      "title": "SupCraft",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/supcraft",
+      "gatewaySocket": "app.sock",
+      "url": "/app/supcraft",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}

@@ -1,8 +1,8 @@
 # SupCraft for macOS
 
-macOS 版 v0.8.0，仅使用 **ASS → libass / ass2bdnxml → BDN / PNG → SUPer → SUP**。支持 macOS 15 及以上的 Apple Silicon（arm64）Mac；不再提供 Intel（x64）版本。最低系统版本按原生依赖构建环境确定。
+macOS 版 v0.9.2 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶部提供转换工作台、SUP 预览和 MKV 封装。转换沿用 libass / ass2bdnxml 和 SUPer。见[新版用法与本地打包步骤](../docs/DESKTOP.md)。
 
-界面对齐 Windows v0.8：浅色 / 深色主题、圆角卡片、左侧任务和目录、右侧转换设置、底部运行日志。进度、批次计时和开始 / 取消按钮位于设置面板底部。默认窗口 1280×840，上方工作区高 552；增大窗口时优先扩展日志，小窗口中工作区收缩、参数可滚动，操作按钮保持可见。保留 macOS 原生窗口标题栏。
+应用保留 macOS 原生标题栏及浅色、深色主题。工作台左侧显示任务和目录，右侧设置转换参数，底部显示日志。
 
 新增字体管理：按字体汇总文件，可查看完整路径、样式和原始行号；支持多选设置替换、自动备份后保存、重新检查、导出报告和收集字体。
 

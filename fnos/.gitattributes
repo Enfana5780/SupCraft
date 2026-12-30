@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+package/cmd/* text eol=lf
+runtime/*.py text eol=lf
+web/* text eol=lf
+*.otf binary
+*.png binary
+*.fpk binary

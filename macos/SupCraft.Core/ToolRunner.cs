@@ -31,6 +31,6 @@ public sealed class ToolRunner : IToolRunner
             token.ThrowIfCancellationRequested();
             if (process.ExitCode != 0) throw new ConversionException("转换核心", $"{Path.GetFileName(executable)} 退出码 {process.ExitCode}。", string.Join('\n', tail));
         }
-        catch (System.ComponentModel.Win32Exception ex) { throw new ConversionException("启动", "无法运行转换组件，请重新解压完整 Mac 程序包。", ex.Message); }
+        catch (System.ComponentModel.Win32Exception ex) { throw new ConversionException("启动", "无法运行转换组件，请重新解压完整应用包。", ex.Message); }
     }
 }

@@ -30,7 +30,7 @@ public sealed class FontCatalog
         { throw new ConversionException("字体目录", "无法读取字体目录或子目录。", ex.Message); }
     }
 
-    public static FontCatalog Create(string? customDirectory)
+    public static FontCatalog Create(string? customDirectory, IEnumerable<string>? extraDirectories = null)
     {
         var result = new FontCatalog();
         if (OperatingSystem.IsMacOS())
@@ -41,7 +41,15 @@ public sealed class FontCatalog
         }
         else if (OperatingSystem.IsWindows())
             foreach (string file in ReadDirectory(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), false)) result.AddFile(file);
+        else if (OperatingSystem.IsLinux())
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (string path in new[] { "/usr/share/fonts", "/usr/local/share/fonts", Path.Combine(home, ".local/share/fonts"), Path.Combine(home, ".fonts") })
+                foreach (string file in ReadDirectory(path, false)) result.AddFile(file);
+        }
         foreach (string file in ReadDirectory(customDirectory)) result.AddFile(file);
+        foreach (string directory in extraDirectories ?? [])
+            foreach (string file in ReadDirectory(directory, false)) result.AddFile(file);
         return result;
     }
 

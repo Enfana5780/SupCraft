@@ -5,13 +5,14 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Input;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using SupCraft.Core;
 
@@ -28,25 +29,27 @@ public sealed class Job(string input) : INotifyPropertyChanged
     public override string ToString() => $"{Status}  ·  {Name}";
 }
 
-public sealed class MainWindow : Window
+public sealed partial class MainWindow : Window
 {
     readonly ObservableCollection<Job> jobs = [];
     readonly ListBox queue = new() { SelectionMode = SelectionMode.Multiple, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0) };
-    readonly TextBox output = new(), fontDirectory = new(), language = new() { Text = "zho", Width = 90 };
+    readonly TextBox output = new(), fontDirectory = new(), language = new() { Text = "zho", Width = 90, MinHeight = 34, Padding = new Thickness(10, 6), VerticalContentAlignment = VerticalAlignment.Center };
     readonly ComboBox resolution = Combo(["720p", "1080p", "1440p（BDN）", "2160p（BDN）"], 1, 175), fps = Combo(["23.976", "24", "25", "29.97", "50", "59.94"], 0, 105), format = Combo(["SUP", "BDN XML + PNG", "SUP + BDN"], 0, 175);
     readonly CheckBox hdr = new() { Content = "HDR / BT.2020" }, palette = new() { Content = "调色板 PNG", IsChecked = true };
-    readonly NumericUpDown dim = new() { Minimum = 0, Maximum = 100, Value = 33, Increment = 1, FormatString = "0.0", Width = 100, IsEnabled = false };
+    readonly NumericUpDown dim = new() { Minimum = 0, Maximum = 100, Value = 33, Increment = 1, FormatString = "0.0", Height = 32, MinHeight = 0, BorderThickness = new Thickness(0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center, IsEnabled = false, ShowButtonSpinner = false };
+    readonly Border brightnessFrame = new() { Width = 132, Height = 34, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+    readonly Button brightnessUp = StepperButton("M 2 6 L 6 2 L 10 6", "增加亮度缩减百分比"), brightnessDown = StepperButton("M 2 2 L 6 6 L 10 2", "减少亮度缩减百分比");
     readonly TextBox log = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, Background = Brush.Parse("#F3F6FA"), BorderThickness = new Thickness(0), FontFamily = new FontFamily("Menlo,Consolas,monospace"), FontSize = 11, Padding = new Thickness(12, 8) };
     readonly TextBlock status = new() { Text = "等待添加 ASS 文件", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
     readonly ProgressBar progress = new() { Minimum = 0, Maximum = 100, Height = 5, Foreground = Brush.Parse("#169D9D"), Background = Brush.Parse("#E0E8EF") };
-    readonly Button start = new() { Content = "开始批量转换", MinWidth = 150, Background = Brush.Parse("#17344F"), Foreground = Brushes.White, BorderBrush = Brush.Parse("#17344F") }, cancel = new() { Content = "取消当前批次", MinWidth = 125, IsEnabled = false };
+    readonly Button start = Appearance.NewButton("开始批量转换", "primary"), cancel = Appearance.NewButton("取消", "default");
     readonly StackPanel parameters = new() { Spacing = 12 };
     readonly StackPanel directories = new() { Spacing = 8 };
     readonly CheckBox gpu = new() { Content = "GPU 加速（OpenCL）" };
     readonly TextBlock elapsed = Appearance.Text("已运行 00:00:00", 11, "Muted"), dimensions = Appearance.Text("1920 × 1080 像素", 12, "Accent");
     readonly Stopwatch stopwatch = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly StackPanel fileActions = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    readonly Grid fileActions = new() { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 8 };
     readonly object logLock = new();
     CancellationTokenSource? batch;
     bool closeAfterBatch;
@@ -57,33 +60,29 @@ public sealed class MainWindow : Window
         Width = 1280; Height = 840; MinWidth = 960; MinHeight = 720;
         using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("SupCraft.Icon.png")) Icon = new WindowIcon(icon!);
         Appearance.Style(this);
-        start.Classes.Add("primary"); start.ClearValue(Button.BackgroundProperty); start.ClearValue(Button.ForegroundProperty); start.ClearValue(Button.BorderBrushProperty);
-        start.HorizontalAlignment = HorizontalAlignment.Stretch; cancel.Content = "取消"; cancel.MinWidth = 78;
-        Appearance.Bind(log, TextBox.BackgroundProperty, "Field"); Appearance.Bind(log, TextBox.ForegroundProperty, "Ink");
+        start.HorizontalAlignment = HorizontalAlignment.Stretch; start.MinWidth = 150; cancel.MinWidth = 78; cancel.IsEnabled = false;
+        Appearance.Bind(log, TextBox.BackgroundProperty, "Panel2"); Appearance.Bind(log, TextBox.ForegroundProperty, "Ink");
         Appearance.Bind(progress, ProgressBar.ForegroundProperty, "Accent"); Appearance.Bind(progress, ProgressBar.BackgroundProperty, "Line");
-        var body = new Grid { Margin = new Thickness(18, 12, 18, 18), RowDefinitions = new RowDefinitions("Auto,552,*"), RowSpacing = 12 };
-        SizeChanged += (_, _) => body.RowDefinitions[1].Height = new GridLength(Math.Clamp(Bounds.Height - 288, 420, 552));
-        var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 18, Margin = new Thickness(0, 0, 0, 4) };
-        using (var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("SupCraft.Icon.png"))
-            heading.Children.Add(new Image { Source = new Bitmap(icon!), Width = 40, Height = 40 });
-        var title = Appearance.Text("SupCraft", 26); title.FontWeight = FontWeight.Bold; Grid.SetColumn(title, 1); heading.Children.Add(title);
-        var subtitle = Appearance.Text("ASS → SUP / BDN 字幕转换器 · macOS", 13, "Muted"); Grid.SetColumn(subtitle, 2); heading.Children.Add(subtitle);
-        var theme = new Button { Content = Appearance.Dark ? "浅色模式" : "深色模式" };
-        theme.Click += (_, _) => { Appearance.Apply(!Appearance.Dark); theme.Content = Appearance.Dark ? "浅色模式" : "深色模式"; };
-        Grid.SetColumn(theme, 3); heading.Children.Add(theme); body.Children.Add(heading);
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        root.Children.Add(BuildHeader());
+        var body = new Grid { Margin = new Thickness(18, 12, 18, 18), RowDefinitions = new RowDefinitions("552,*"), RowSpacing = 12 };
+        SizeChanged += (_, _) => body.RowDefinitions[0].Height = new GridLength(Math.Clamp(Bounds.Height - 288, 420, 552));
+        Grid.SetRow(body, 1); root.Children.Add(body);
         var workspace = new Grid { ColumnDefinitions = new ColumnDefinitions("*,460"), ColumnSpacing = 12 };
-        Grid.SetRow(workspace, 1); body.Children.Add(workspace);
-        var queuePanel = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto,Auto"), RowSpacing = 10 };
+        Grid.SetRow(workspace, 0); body.Children.Add(workspace);
+        var queuePanel = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"), RowSpacing = 10 };
         var queueTitle = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         queueTitle.Children.Add(SectionHeading("任务与文件", ""));
         var count = Appearance.Text("0 个任务", 12, "Muted"); Grid.SetColumn(count, 1); queueTitle.Children.Add(count); queuePanel.Children.Add(queueTitle);
-        var add = Action("＋ 添加 ASS", PickFiles); add.Classes.Add("primary");
-        fileActions.Children.Add(add);
-        fileActions.Children.Add(Action("移除", () => { foreach (var job in queue.SelectedItems!.Cast<Job>().ToArray()) jobs.Remove(job); return Task.CompletedTask; }));
-        fileActions.Children.Add(Action("清空", () => { jobs.Clear(); return Task.CompletedTask; }));
-        fileActions.Children.Add(Action("字体管理", CheckFonts));
+        var add = Action("＋ 添加 ASS", PickFiles, "primary");
+        add.HorizontalAlignment = HorizontalAlignment.Stretch; add.HorizontalContentAlignment = HorizontalAlignment.Center; add.Padding = new Thickness(8, add.Padding.Top, 8, add.Padding.Bottom); Grid.SetColumn(add, 0); fileActions.Children.Add(add);
+        var remove = Action("移除", () => { foreach (var job in queue.SelectedItems!.Cast<Job>().ToArray()) jobs.Remove(job); return Task.CompletedTask; });
+        remove.HorizontalAlignment = HorizontalAlignment.Stretch; remove.HorizontalContentAlignment = HorizontalAlignment.Center; Grid.SetColumn(remove, 1); fileActions.Children.Add(remove);
+        var clearJobs = Action("清空", () => { jobs.Clear(); return Task.CompletedTask; });
+        clearJobs.HorizontalAlignment = HorizontalAlignment.Stretch; clearJobs.HorizontalContentAlignment = HorizontalAlignment.Center; Grid.SetColumn(clearJobs, 2); fileActions.Children.Add(clearJobs);
+        var fonts = Action("字体管理", CheckFonts, "aux");
+        fonts.HorizontalAlignment = HorizontalAlignment.Stretch; fonts.HorizontalContentAlignment = HorizontalAlignment.Center; Grid.SetColumn(fonts, 3); fileActions.Children.Add(fonts);
         Grid.SetRow(fileActions, 1); queuePanel.Children.Add(fileActions);
-        var columns = TableRow(["状态", "ASS 文件", "输出 / 错误"], true); Grid.SetRow(columns, 2); queuePanel.Children.Add(columns);
         queue.ItemsSource = jobs;
         queue.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(0)), new Setter(ListBoxItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch) } });
         queue.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Job>((job, _) =>
@@ -97,15 +96,24 @@ public sealed class MainWindow : Window
             ToolTip.SetTip(row, job.Input); return row;
         });
         queue.DoubleTapped += async (_, _) => { if (queue.SelectedItem is Job job) await ShowText("任务详情", job.Input + "\n\n" + job.Status + "\n" + job.Details); };
-        var table = new Grid { ClipToBounds = true }; table.Children.Add(new GridLines(true)); table.Children.Add(queue);
-        Grid.SetRow(table, 3); queuePanel.Children.Add(table);
-        var hint = Appearance.Text("支持拖入多个 ASS 文件 · 双击任务查看详情", 11, "Muted"); Grid.SetRow(hint, 4); queuePanel.Children.Add(hint);
+        var columns = TableRow(["状态", "ASS 文件", "输出 / 错误"], true);
+        var header = new Grid();
+        var headerTint = new Border { Opacity = 0.55, CornerRadius = new CornerRadius(7, 7, 0, 0) }; Appearance.Bind(headerTint, Border.BackgroundProperty, "Line");
+        header.Children.Add(headerTint); header.Children.Add(columns);
+        var tableBody = new Grid { ClipToBounds = true }; tableBody.Children.Add(queue);
+        var tableLayout = new Grid { RowDefinitions = new RowDefinitions("26,*") };
+        tableLayout.Children.Add(header); Grid.SetRow(tableBody, 1); tableLayout.Children.Add(tableBody);
+        var lines = new GridLines(true) { IsHitTestVisible = false, DataRows = jobs.Count }; Grid.SetRowSpan(lines, 2); tableLayout.Children.Add(lines);
+        var table = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), ClipToBounds = true, Child = tableLayout };
+        Appearance.Bind(table, Border.BorderBrushProperty, "LineStrong");
+        Grid.SetRow(table, 2); queuePanel.Children.Add(table);
+        var hint = Appearance.Text("支持拖入多个 ASS 文件 · 双击任务查看详情", 11, "Muted"); Grid.SetRow(hint, 3); queuePanel.Children.Add(hint);
         directories.Children.Add(PathRow("输出目录", output)); directories.Children.Add(PathRow("字体目录（可选）", fontDirectory));
-        Grid.SetRow(directories, 5); queuePanel.Children.Add(directories);
+        Grid.SetRow(directories, 4); queuePanel.Children.Add(directories);
         output.PlaceholderText = "留空：各 ASS 所在目录"; fontDirectory.PlaceholderText = "留空使用系统字体";
         ToolTip.SetTip(output, "留空时，各任务输出到各自 ASS 所在目录；选择目录可集中输出。");
         ToolTip.SetTip(fontDirectory, "递归读取 TTF / OTF / TTC，无需安装字体。");
-        jobs.CollectionChanged += (_, _) => { count.Text = $"{jobs.Count} 个任务"; if (batch == null) status.Text = jobs.Count == 0 ? "就绪 · 等待添加 ASS 文件" : $"就绪 · {jobs.Count} 个任务"; };
+        jobs.CollectionChanged += (_, _) => { count.Text = $"{jobs.Count} 个任务"; lines.DataRows = jobs.Count; if (batch == null) status.Text = jobs.Count == 0 ? "就绪 · 等待添加 ASS 文件" : $"就绪 · {jobs.Count} 个任务"; };
         workspace.Children.Add(Card(queuePanel));
         var settings = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 14 }; settings.Children.Add(SectionHeading("转换设置", ""));
         parameters.Children.Add(Field("转换核心", Appearance.Text("libass / ass2bdnxml / SUPer", 13)));
@@ -115,7 +123,8 @@ public sealed class MainWindow : Window
         fields.Children.Add(Field("分辨率", resolution)); var frameField = Field("帧率 (fps)", fps); Grid.SetColumn(frameField, 1); fields.Children.Add(frameField); parameters.Children.Add(fields);
         dimensions.TextWrapping = TextWrapping.Wrap; parameters.Children.Add(dimensions);
         var formats = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 }; formats.Children.Add(Field("输出格式", format)); var langField = Field("语言代码", language); Grid.SetColumn(langField, 1); formats.Children.Add(langField); parameters.Children.Add(formats);
-        var color = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") }; hdr.VerticalAlignment = VerticalAlignment.Center; color.Children.Add(hdr); var brightness = Field("亮度缩减 %", dim); Grid.SetColumn(brightness, 1); color.Children.Add(brightness); parameters.Children.Add(color);
+        brightnessFrame.Child = BuildBrightnessEditor();
+        var color = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") }; hdr.VerticalAlignment = VerticalAlignment.Center; color.Children.Add(hdr); var brightness = Field("亮度缩减 %", brightnessFrame); Grid.SetColumn(brightness, 1); color.Children.Add(brightness); parameters.Children.Add(color);
         parameters.Children.Add(gpu); parameters.Children.Add(palette);
         ToolTip.SetTip(gpu, "用于 SUPer 图像相似度计算；不可用时自动回退 CPU。仅 SUP 输出可用。");
         ToolTip.SetTip(palette, "仅 720p / 1080p 的 BDN 输出可用。SUP 的量化由 SUPer 处理。");
@@ -126,13 +135,13 @@ public sealed class MainWindow : Window
         status.FontSize = 11; Appearance.Bind(status, TextBlock.ForegroundProperty, "Muted"); runState.Children.Add(status); Grid.SetColumn(elapsed, 1); runState.Children.Add(elapsed); run.Children.Add(runState); run.Children.Add(progress);
         var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 }; actions.Children.Add(start); Grid.SetColumn(cancel, 1); actions.Children.Add(cancel); run.Children.Add(actions);
         Grid.SetRow(run, 2); settings.Children.Add(run); var settingsCard = Card(settings); Grid.SetColumn(settingsCard, 1); workspace.Children.Add(settingsCard);
-        resolution.SelectionChanged += (_, _) => UpdateOptions(); format.SelectionChanged += (_, _) => UpdateOptions(); hdr.IsCheckedChanged += (_, _) => dim.IsEnabled = hdr.IsChecked == true;
+        resolution.SelectionChanged += (_, _) => UpdateOptions(); format.SelectionChanged += (_, _) => UpdateOptions(); hdr.IsCheckedChanged += (_, _) => { dim.IsEnabled = hdr.IsChecked == true; UpdateBrightnessStepper(); };
         start.Click += async (_, _) => await ConvertBatch(); cancel.Click += (_, _) => { cancel.IsEnabled = false; batch?.Cancel(); status.Text = "正在取消并清理子进程…"; };
         timer.Tick += (_, _) => UpdateElapsed();
         var logs = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
         var logHeading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") }; logHeading.Children.Add(SectionHeading("运行日志", ""));
-        var clear = Action("清空日志", () => { log.Text = ""; return Task.CompletedTask; }); clear.Padding = new Thickness(12, 4); clear.MinHeight = 28; Grid.SetColumn(clear, 1); logHeading.Children.Add(clear); logs.Children.Add(logHeading);
-        Grid.SetRow(log, 1); logs.Children.Add(log); var logCard = Card(logs); Grid.SetRow(logCard, 2); body.Children.Add(logCard); Content = body;
+        var clear = Action("清空日志", () => { log.Text = ""; return Task.CompletedTask; }, "aux-small"); Grid.SetColumn(clear, 1); logHeading.Children.Add(clear); logs.Children.Add(logHeading);
+        Grid.SetRow(log, 1); logs.Children.Add(log); var logCard = Card(logs); Grid.SetRow(logCard, 1); body.Children.Add(logCard); InitMediaPages(body, workspace, logCard); Content = root;
         Closing += (_, args) => { if (batch != null) { args.Cancel = true; closeAfterBatch = true; batch.Cancel(); status.Text = "正在取消任务并清理子进程…"; } };
         UpdateOptions();
         Log("程序已启动。添加 ASS 后即可转换；输出目录留空时保存到各 ASS 所在目录。");
@@ -140,9 +149,60 @@ public sealed class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, (_, args) => args.DragEffects = batch == null && args.DataTransfer.TryGetFiles() != null ? DragDropEffects.Copy : DragDropEffects.None);
         AddHandler(DragDrop.DropEvent, (_, args) => AddFiles((args.DataTransfer.TryGetFiles() ?? []).Select(file => file.TryGetLocalPath()).OfType<string>()));
     }
+    internal void EnableHdrBdnPreview()
+    {
+        resolution.SelectedIndex = 1; format.SelectedIndex = 1; hdr.IsChecked = true; UpdateOptions();
+    }
+    Control BuildBrightnessEditor()
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,22") };
+        grid.Children.Add(dim);
+        var steppers = new Grid { RowDefinitions = new RowDefinitions("*,*") };
+        steppers.Children.Add(brightnessUp); Grid.SetRow(brightnessDown, 1); steppers.Children.Add(brightnessDown);
+        Grid.SetColumn(steppers, 1); grid.Children.Add(steppers);
+        brightnessFrame.Classes.Add("brightness-frame");
+        Styles.Add(new Style(s => s.OfType<Border>().Class("brightness-frame")) { Setters = {
+            new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Panel2")),
+            new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("Line")) } });
+        Styles.Add(new Style(s => s.OfType<Border>().Class("brightness-frame").Class("enabled")) { Setters = {
+            new Setter(Border.BackgroundProperty, new DynamicResourceExtension("Field")),
+            new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("LineStrong")) } });
+        dim.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<TextBox>("PART_TextBox") is not TextBox box) return;
+            box.VerticalAlignment = VerticalAlignment.Stretch;
+            box.VerticalContentAlignment = VerticalAlignment.Center;
+            box.MinHeight = 0;
+            box.BorderThickness = new Thickness(0);
+            box.Background = Brushes.Transparent;
+            box.Padding = new Thickness(10, 6);
+        };
+        brightnessUp.Click += (_, _) => StepBrightness(1); brightnessDown.Click += (_, _) => StepBrightness(-1);
+        dim.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.ValueProperty || e.Property == InputElement.IsEnabledProperty) UpdateBrightnessStepper(); };
+        UpdateBrightnessStepper();
+        return grid;
+    }
+    static Button StepperButton(string data, string name)
+    {
+        var icon = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(data), Width = 12, Height = 8, StrokeThickness = 1.5, StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round };
+        Appearance.Bind(icon, Avalonia.Controls.Shapes.Shape.StrokeProperty, "Muted");
+        var button = new Button { Width = 22, Height = 16, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Focusable = false, Content = icon };
+        AutomationProperties.SetName(button, name);
+        button.Template = new Avalonia.Controls.Templates.FuncControlTemplate<Button>((b, _) => new Avalonia.Controls.Presenters.ContentPresenter { Content = b.Content, Background = Brushes.Transparent, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center });
+        return button;
+    }
+    void StepBrightness(decimal delta) { if (!dim.IsEnabled) return; dim.Value = Math.Clamp((dim.Value ?? 0) + delta, dim.Minimum, dim.Maximum); UpdateBrightnessStepper(); }
+    void UpdateBrightnessStepper()
+    {
+        brightnessFrame.Classes.Set("enabled", dim.IsEnabled);
+        decimal value = dim.Value ?? 0;
+        brightnessUp.IsEnabled = dim.IsEnabled && value < dim.Maximum; brightnessDown.IsEnabled = dim.IsEnabled && value > dim.Minimum;
+        brightnessUp.Opacity = brightnessUp.IsEnabled ? 1 : 0.3; brightnessDown.Opacity = brightnessDown.IsEnabled ? 1 : 0.3;
+    }
     internal void CheckUiInteractions()
     {
         void Require(bool value, string message) { if (!value) throw new InvalidOperationException("UI check: " + message); }
+        void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Require(string.IsNullOrEmpty(output.Text), "default source-directory output");
         resolution.SelectedIndex = 3;
         Require(format.SelectedIndex == 1 && !format.IsEnabled && !gpu.IsEnabled && !palette.IsEnabled, "high BDN option locks");
@@ -150,13 +210,33 @@ public sealed class MainWindow : Window
         Require(format.IsEnabled && palette.IsEnabled, "standard BDN option unlocks");
         format.SelectedIndex = 0;
         Require(gpu.IsEnabled && !palette.IsVisible, "SUP options");
-        hdr.IsChecked = true; Require(dim.IsEnabled, "HDR brightness enabled"); hdr.IsChecked = false; Require(!dim.IsEnabled, "HDR brightness disabled");
+        hdr.IsChecked = true; Require(dim.IsEnabled && !dim.ShowButtonSpinner && brightnessUp.IsEnabled && brightnessDown.IsEnabled, "HDR brightness enabled");
+        decimal initial = dim.Value ?? 0;
+        Click(brightnessUp); Require(dim.Value == initial + 1 && dim.FormatString == "0.0", "brightness +1 step");
+        Click(brightnessDown); Require(dim.Value == initial, "brightness -1 step");
+        dim.Value = 100; Require(!brightnessUp.IsEnabled && brightnessDown.IsEnabled, "brightness upper bound");
+        Click(brightnessDown); Require(dim.Value == 99, "brightness step down from maximum");
+        dim.Value = 0; Require(!brightnessDown.IsEnabled && brightnessUp.IsEnabled, "brightness lower bound");
+        Click(brightnessUp); Require(dim.Value == 1, "brightness step up from minimum");
+        dim.Value = initial;
+        hdr.IsChecked = false; Require(!dim.IsEnabled && !brightnessUp.IsEnabled && !brightnessDown.IsEnabled, "HDR brightness disabled");
         bool original = Appearance.Dark; Appearance.Apply(!original); Require(Appearance.Dark != original, "theme toggle"); Appearance.Apply(original);
         Require(start.IsEnabled && !cancel.IsEnabled, "idle controls");
-        Console.WriteLine("PASS: UI source-output default, resolution/format/GPU locks, HDR controls and theme switching.");
+        Require(githubButton.Name == "github-button" && themeButton.Name == "theme-toggle", "header tool buttons");
+        Require(RepositoryUrl == "https://github.com/Enfana5780/SupCraft", "repository URL");
+        Require((ToolTip.GetTip(githubButton) as string ?? "").Length > 0, "GitHub tooltip");
+        Console.WriteLine("PASS: UI source-output default, resolution/format/GPU locks, HDR brightness stepper, theme switching and header tool buttons.");
     }
     void UpdateElapsed() => elapsed.Text = "已运行 " + $"{(long)stopwatch.Elapsed.TotalHours:00}:{stopwatch.Elapsed.Minutes:00}:{stopwatch.Elapsed.Seconds:00}";
-    static ComboBox Combo(string[] items, int selected, double width) => new() { ItemsSource = items, SelectedIndex = selected, Width = width };
+    static ComboBox Combo(string[] items, int selected, double width)
+    {
+        var combo = new ComboBox { ItemsSource = items, SelectedIndex = selected, Width = width, MinHeight = 34, MaxDropDownHeight = 260 };
+        combo.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((item, _) =>
+        {
+            var text = Appearance.Text(item ?? "", 13); text.TextTrimming = TextTrimming.CharacterEllipsis; text.TextWrapping = TextWrapping.NoWrap; return text;
+        });
+        return combo;
+    }
     static Control Field(string label, Control control) { var panel = new StackPanel { Spacing = 6 }; panel.Children.Add(Appearance.Text(label, 12, "Muted")); panel.Children.Add(control); return panel; }
     static Border Card(Control child) => Appearance.Card(child);
     static Control SectionHeading(string title, string hint)
@@ -171,23 +251,30 @@ public sealed class MainWindow : Window
         for (int i = 0; i < values.Length; i++)
         {
             var text = Appearance.Text(values[i], 12, heading ? "Muted" : "Ink"); text.FontWeight = heading ? FontWeight.SemiBold : FontWeight.Normal; text.TextTrimming = TextTrimming.CharacterEllipsis;
-            var cell = new Border { BorderThickness = new Thickness(0, 0, i < 2 ? 1 : 0, 1), Padding = new Thickness(9, 0), Child = text }; Appearance.Bind(cell, Border.BorderBrushProperty, "Line");
+            var cell = new Border { Padding = new Thickness(9, 0), Child = text };
             Grid.SetColumn(cell, i); row.Children.Add(cell);
+        }
+        if (!heading)
+        {
+            var rule = new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+            Appearance.Bind(rule, Border.BackgroundProperty, "Line");
+            Grid.SetColumnSpan(rule, 3); row.Children.Add(rule);
         }
         return row;
     }
-    Button Action(string text, Func<Task> action)
+    Button Action(string text, Func<Task> action, string variant = "default")
     {
-        var button = new Button { Content = text };
+        var button = Appearance.NewButton(text, variant);
         button.Click += async (_, _) => { try { await action(); } catch (Exception ex) { await ShowText("操作失败", ex.Message); } };
         return button;
     }
     Control PathRow(string label, TextBox box)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("110,*,70"), ColumnSpacing = 8 };
-        grid.Children.Add(Appearance.Text(label, 12)); Grid.SetColumn(box, 1); grid.Children.Add(box);
-        var browse = Action("浏览…", async () => { var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = label }); if (folders.Count > 0) box.Text = folders[0].TryGetLocalPath(); });
-        browse.Padding = new Thickness(8, 6); Grid.SetColumn(browse, 2); grid.Children.Add(browse); return grid;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("100,*,96"), ColumnSpacing = 8 };
+        grid.Children.Add(Appearance.Text(label, 12, "Muted")); Grid.SetColumn(box, 1); grid.Children.Add(box);
+        var browse = Action("选择目录", async () => { var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = label }); if (folders.Count > 0) box.Text = folders[0].TryGetLocalPath(); }, "small");
+        browse.MinWidth = 88; browse.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Grid.SetColumn(browse, 2); grid.Children.Add(browse); return grid;
     }
     public void AddFiles(IEnumerable<string> files)
     {
@@ -261,12 +348,13 @@ public sealed class MainWindow : Window
     }
     async Task ShowText(string title, string text, Func<Task>? save = null, Func<Task>? collect = null)
     {
-        var window = new Window { Title = title, Width = 780, Height = 560, MinWidth = 500, MinHeight = 360, Background = Brush.Parse("#EAF0F6"), WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var window = new Window { Title = title, Width = 780, Height = 560, MinWidth = 500, MinHeight = 360, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         Appearance.Style(window);
         var layout = new DockPanel { Margin = new Thickness(18) };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 12, 0, 0) };
-        if (save != null) buttons.Children.Add(Action("导出报告…", save)); if (collect != null) buttons.Children.Add(Action("收集可用字体…", collect));
-        var close = new Button { Content = "关闭" }; close.Click += (_, _) => window.Close(); buttons.Children.Add(close); DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
-        layout.Children.Add(new TextBox { Text = text, IsReadOnly = true, AcceptsReturn = true }); window.Content = layout; await window.ShowDialog(this);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 12, 0, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        if (save != null) buttons.Children.Add(Action("导出报告…", save, "aux")); if (collect != null) buttons.Children.Add(Action("收集可用字体…", collect));
+        var close = Appearance.NewButton("关闭", "default"); close.Click += (_, _) => window.Close(); buttons.Children.Add(close); DockPanel.SetDock(buttons, Dock.Bottom); layout.Children.Add(buttons);
+        layout.Children.Add(new TextBox { Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Menlo,Consolas,monospace"), FontSize = 12 });
+        window.Content = layout; await window.ShowDialog(this);
     }
 }

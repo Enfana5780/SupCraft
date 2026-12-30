@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -8,7 +9,21 @@ using SkiaSharp;
 namespace SupCraft.Core;
 
 public enum OutputFormat { Sup, Bdn, Both }
-public sealed record ConversionOptions(string OutputDirectory, string? FontDirectory, int Height = 1080, double FrameRate = 23.976, OutputFormat Format = OutputFormat.Sup, string Language = "zho", bool Hdr = false, decimal DimPercent = 33, bool PalettePng = true, bool UseGpu = false);
+public sealed record ConversionOptions(
+    string OutputDirectory,
+    string? FontDirectory,
+    int Height = 1080,
+    double FrameRate = 23.976,
+    OutputFormat Format = OutputFormat.Sup,
+    string Language = "zho",
+    bool Hdr = false,
+    decimal DimPercent = 33,
+    bool PalettePng = true,
+    bool UseGpu = false,
+    string? TempDirectory = null,
+    bool KeepWorkOnFailure = true,
+    string[]? ExtraFontDirectories = null,
+    IReadOnlyDictionary<string, string>? RendererEnvironment = null);
 public sealed record Toolchain(string Renderer, string Encoder, string Quantizer)
 {
     public static Toolchain Load(string path)
@@ -24,16 +39,98 @@ public sealed record Toolchain(string Renderer, string Encoder, string Quantizer
 public sealed class ConversionService(Toolchain tools, IToolRunner? runner = null)
 {
     readonly IToolRunner runner = runner ?? new ToolRunner();
-    public static string SafeName(string name)
+    const int MaxBaseBytes = 244;
+    const string InternalBaseName = "subtitle";
+    static readonly StringComparison NameComparison =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    public static string SafeName(string name) => SafeName(name, MaxBaseBytes);
+    static string SafeName(string name, int maxBytes)
     {
-        string safe = Regex.Replace(name, "[^A-Za-z0-9._-]+", "_").Trim('_');
-        return safe.Length == 0 ? "subtitle" : safe;
+        // Keep all legal characters verbatim, including repeated spaces, brackets and punctuation.
+        string value = name ?? "";
+        try { value = value.Normalize(NormalizationForm.FormC); } catch (ArgumentException) { }
+        var builder = new StringBuilder(value.Length);
+        bool hasLegal = false;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char character = value[i];
+            if (char.IsHighSurrogate(character) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                builder.Append(character).Append(value[++i]); hasLegal = true; continue;
+            }
+            if (char.IsSurrogate(character) || IsInvalidNameChar(character)) { builder.Append('_'); continue; }
+            builder.Append(character);
+            if (!char.IsWhiteSpace(character)) hasLegal = true;
+        }
+        string safe = TruncateUtf8(builder.ToString(), maxBytes);
+        if (!hasLegal || safe.Length == 0 || string.IsNullOrWhiteSpace(safe) || safe is "." or "..") return "subtitle";
+        return safe;
+    }
+    static bool IsInvalidNameChar(char value) =>
+        char.IsControl(value) || value == '/' ||
+        (OperatingSystem.IsWindows() && value is '\\' or ':' or '<' or '>' or '"' or '|' or '?' or '*');
+    static string TruncateUtf8(string value, int maxBytes)
+    {
+        if (maxBytes <= 0) return "";
+        if (Encoding.UTF8.GetByteCount(value) <= maxBytes) return value;
+        var builder = new StringBuilder(value.Length);
+        int used = 0;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char current = value[i];
+            int bytes;
+            if (char.IsHighSurrogate(current) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                bytes = 4;
+                if (used + bytes > maxBytes) break;
+                builder.Append(current).Append(value[++i]);
+            }
+            else if (char.IsSurrogate(current))
+            {
+                continue;
+            }
+            else
+            {
+                bytes = current < 0x80 ? 1 : current < 0x800 ? 2 : 3;
+                if (used + bytes > maxBytes) break;
+                builder.Append(current);
+            }
+            used += bytes;
+        }
+        return builder.ToString();
+    }
+    static string AppendSuffix(string stem, int suffix, int maxBytes)
+    {
+        string tag = "_" + suffix.ToString(CultureInfo.InvariantCulture);
+        int maxStem = Math.Max(0, maxBytes - Encoding.UTF8.GetByteCount(tag));
+        string head = TruncateUtf8(stem, maxStem);
+        if (head.Length == 0) head = TruncateUtf8("subtitle", maxStem);
+        return head.Length == 0 ? TruncateUtf8(tag, maxBytes) : head + tag;
+    }
+    public static string SafeLanguage(string name)
+    {
+        string safe = Regex.Replace(name ?? "", "[^A-Za-z0-9_-]+", "_").Trim('_');
+        return safe.Length == 0 ? "und" : safe;
     }
     public static string UniqueName(string input, string directory, HashSet<string> used)
     {
         string stem = SafeName(Path.GetFileNameWithoutExtension(input)), name = stem;
-        for (int i = 2; used.Contains(Path.GetFullPath(Path.Combine(directory, name))) || File.Exists(Path.Combine(directory, name + ".sup")) || File.Exists(Path.Combine(directory, name + ".xml")); i++) name = stem + "_" + i;
+        for (int i = 2; ExistsName(directory, name, used); i++) name = AppendSuffix(stem, i, MaxBaseBytes);
         used.Add(Path.GetFullPath(Path.Combine(directory, name))); return name;
+    }
+    static bool ExistsName(string directory, string candidate, HashSet<string> used)
+    {
+        if (used.Contains(Path.GetFullPath(Path.Combine(directory, candidate)))) return true;
+        if (File.Exists(Path.Combine(directory, candidate + ".sup"))
+            || File.Exists(Path.Combine(directory, candidate + ".xml"))) return true;
+        if (!Directory.Exists(directory)) return false;
+        string prefix = candidate + "_";
+        foreach (string entry in Directory.EnumerateFiles(directory))
+        {
+            string fileName = Path.GetFileName(entry);
+            if (fileName.StartsWith(prefix, NameComparison) && fileName.EndsWith(".png", NameComparison)) return true;
+        }
+        return false;
     }
     public static string ResolveOutputDirectory(string input, string? directory) =>
         string.IsNullOrWhiteSpace(directory) ? Path.GetDirectoryName(Path.GetFullPath(input))! : Path.GetFullPath(directory.Trim());
@@ -47,41 +144,49 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
             throw new ConversionException("参数", "帧率或亮度缩减值无效。");
         if (options.Height > 1080 && options.Format != OutputFormat.Bdn) throw new ConversionException("参数", "1440p / 2160p 仅支持 BDN。");
         if (!File.Exists(tools.Renderer) || options.Format != OutputFormat.Bdn && (!File.Exists(tools.Encoder) || !File.Exists(tools.Quantizer)))
-            throw new ConversionException("环境", "转换组件不完整，请使用完整 Mac 程序包。");
+            throw new ConversionException("环境", "转换组件不完整，请使用完整应用包。");
         var document = AssDocument.Read(input);
         var fonts = FontCatalog.ReadDirectory(options.FontDirectory);
+        var extraFonts = (options.ExtraFontDirectories ?? [])
+            .SelectMany(directory => FontCatalog.ReadDirectory(directory, false))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
         if (!string.IsNullOrWhiteSpace(options.FontDirectory) && fonts.Length == 0) throw new ConversionException("字体目录", "所选目录没有 TTF、OTF 或 TTC 字体。");
-        var catalog = FontCatalog.Create(options.FontDirectory);
+        var catalog = FontCatalog.Create(options.FontDirectory, options.ExtraFontDirectories);
         var missing = document.Fonts.Where(f => !catalog.Available(f)).ToArray();
         if (missing.Length > 0) log("[警告] 缺失字体：" + string.Join("、", missing) + "；替代字体可能改变排版。");
         if (document.SkippedLines.Count > 0) log($"跳过 {document.SkippedLines.Count} 条空字幕；原始行号：{string.Join('、', document.SkippedLines.Take(20))}。原 ASS 不变。");
         options = options with { OutputDirectory = ResolveOutputDirectory(input, options.OutputDirectory) };
         Directory.CreateDirectory(options.OutputDirectory);
         string name = UniqueName(input, options.OutputDirectory, used);
-        string work = Path.Combine(Path.GetTempPath(), "SupCraft", Guid.NewGuid().ToString("N"));
+        string workRoot = string.IsNullOrWhiteSpace(options.TempDirectory)
+            ? Path.Combine(Path.GetTempPath(), "SupCraft")
+            : Path.GetFullPath(options.TempDirectory);
+        string work = Path.Combine(workRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work); bool completed = false;
         log($"开始：{Path.GetFileName(input)}；{document.EventCount} 条事件；临时目录：{work}");
         try
         {
             string ass = Path.Combine(work, "input.ass"), xml = Path.Combine(work, "bdn.xml");
             document.WriteConversionCopy(ass);
-            var args = new List<string> { "-v", options.Height == 720 ? "720p" : "1080p", "-f", options.FrameRate.ToString(CultureInfo.InvariantCulture), "--floor-ms", "-t", name, "-l", SafeName(options.Language) };
-            if (fonts.Length > 0)
+            var args = new List<string> { "-v", options.Height == 720 ? "720p" : "1080p", "-f", options.FrameRate.ToString(CultureInfo.InvariantCulture), "--floor-ms", "-t", InternalBaseName, "-l", SafeLanguage(options.Language) };
+            var stagedFonts = fonts.Concat(extraFonts).Distinct(StringComparer.Ordinal).ToArray();
+            if (stagedFonts.Length > 0)
             {
                 string directory = Path.Combine(work, "fonts"); Directory.CreateDirectory(directory);
-                for (int i = 0; i < fonts.Length; i++) { token.ThrowIfCancellationRequested(); File.Copy(fonts[i], Path.Combine(directory, $"{i:D5}" + Path.GetExtension(fonts[i]))); }
+                for (int i = 0; i < stagedFonts.Length; i++) { token.ThrowIfCancellationRequested(); File.Copy(stagedFonts[i], Path.Combine(directory, $"{i:D5}" + Path.GetExtension(stagedFonts[i]))); }
                 args.AddRange(["--fontdir", directory]);
             }
             if (options.Hdr) args.AddRange(["--dim", options.DimPercent.ToString(CultureInfo.InvariantCulture)]);
             if (options.Format == OutputFormat.Bdn && options.Height <= 1080 && options.PalettePng) args.AddRange(["-q", "255", "-r"]);
             args.Add(ass);
-            await runner.RunAsync(tools.Renderer, args, work, null, log, token);
+            await runner.RunAsync(tools.Renderer, args, work, options.RendererEnvironment, log, token);
             ValidateBdn(xml);
             if (BdnEnd(xml, options.FrameRate) + 0.5 < document.LastEnd)
             {
                 log("[警告] BDN 尾部不足；仅从临时副本尾部移除 \\fad 后重试。");
                 document.WriteConversionCopy(ass, removeTailFade: true);
-                await runner.RunAsync(tools.Renderer, args, work, null, log, token);
+                await runner.RunAsync(tools.Renderer, args, work, options.RendererEnvironment, log, token);
                 ValidateBdn(xml);
                 if (BdnEnd(xml, options.FrameRate) + 0.5 < document.LastEnd) throw new ConversionException("BDN 验证", "重试后仍缺少末尾字幕。", work);
             }
@@ -89,7 +194,7 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
             var outputs = new List<string>();
             if (options.Format != OutputFormat.Bdn)
             {
-                string config = Path.Combine(work, "super.ini"), sup = Path.Combine(work, name + ".sup");
+                string config = Path.Combine(work, "super.ini"), sup = Path.Combine(work, "output.sup");
                 File.WriteAllText(config, Config(tools.Quantizer, options.UseGpu));
                 var env = new Dictionary<string, string> { ["SUPCRAFT_JOB_CONFIG"] = config, ["PYTHONUNBUFFERED"] = "1" };
                 log(options.UseGpu ? "SUPer：请求 OpenCL 加速；设备不可用时由编码器回退 CPU。" : "SUPer：使用 CPU 编码。");
@@ -107,11 +212,18 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
                 var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var graphic in bdn.Descendants("Graphic"))
                 {
-                    string relative = graphic.Value.Trim();
+                    string relative = graphic.Value;
                     if (!renamed.TryGetValue(relative, out string? targetName))
                     {
-                        string desired = $"{name}_{i++:D6}.png"; targetName = desired;
-                        for (int suffix = 2; File.Exists(Path.Combine(options.OutputDirectory, targetName)); suffix++) targetName = Path.GetFileNameWithoutExtension(desired) + "_" + suffix + ".png";
+                        string desiredStem = name + "_" + (i++).ToString("D6", CultureInfo.InvariantCulture); targetName = desiredStem + ".png";
+                        for (int suffix = 2; File.Exists(Path.Combine(options.OutputDirectory, targetName)); suffix++)
+                        {
+                            string tag = "_" + suffix.ToString(CultureInfo.InvariantCulture);
+                            int maxStem = 251 - Encoding.UTF8.GetByteCount(tag);
+                            string head = TruncateUtf8(desiredStem, Math.Max(0, maxStem));
+                            if (head.Length == 0) head = TruncateUtf8("subtitle", Math.Max(0, maxStem));
+                            targetName = head + tag + ".png";
+                        }
                         File.Copy(AssetPath(work, relative), Path.Combine(options.OutputDirectory, targetName), overwrite: false); renamed.Add(relative, targetName);
                     }
                     graphic.Value = targetName;
@@ -124,15 +236,23 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
         }
         finally
         {
-            if (completed) { try { Directory.Delete(work, true); } catch (IOException ex) { log("临时目录清理失败：" + ex.Message); } }
+            if (completed || !options.KeepWorkOnFailure)
+            {
+                try { Directory.Delete(work, true); }
+                catch (IOException ex) { log("临时目录清理失败：" + ex.Message); }
+            }
             else log("失败或取消任务的临时目录已保留：" + work);
         }
     }
 
     public static string AssetPath(string directory, string name)
     {
-        string root = Path.GetFullPath(directory) + Path.DirectorySeparatorChar, path = Path.GetFullPath(Path.Combine(directory, name));
-        if (Path.IsPathRooted(name) || !path.StartsWith(root, StringComparison.Ordinal)) throw new ConversionException("BDN 验证", "图像引用超出任务目录。", name);
+        if (string.IsNullOrEmpty(name) || Path.IsPathRooted(name)) throw new ConversionException("BDN 验证", "图像引用超出任务目录。", name);
+        string root = Path.GetFullPath(directory);
+        if (!root.EndsWith(Path.DirectorySeparatorChar)) root += Path.DirectorySeparatorChar;
+        string path = Path.GetFullPath(Path.Combine(directory, name));
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!path.StartsWith(root, comparison)) throw new ConversionException("BDN 验证", "图像引用超出任务目录。", name);
         return path;
     }
     public static void ValidateBdn(string path)
@@ -142,7 +262,7 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
         {
             var graphics = XDocument.Load(path).Descendants("Graphic").ToArray();
             if (graphics.Length == 0) throw new ConversionException("BDN 验证", "BDN 没有图像事件。");
-            foreach (var graphic in graphics) if (!File.Exists(AssetPath(Path.GetDirectoryName(path)!, graphic.Value.Trim()))) throw new ConversionException("BDN 验证", "BDN 引用的 PNG 不存在。", graphic.Value);
+            foreach (var graphic in graphics) if (!File.Exists(AssetPath(Path.GetDirectoryName(path)!, graphic.Value))) throw new ConversionException("BDN 验证", "BDN 引用的 PNG 不存在。", graphic.Value);
         }
         catch (System.Xml.XmlException ex) { throw new ConversionException("BDN 验证", "XML 结构无效。", ex.Message); }
     }
@@ -179,7 +299,7 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
         var scaled = new HashSet<string>(StringComparer.Ordinal);
         foreach (var graphic in document.Descendants("Graphic"))
         {
-            string file = AssetPath(Path.GetDirectoryName(path)!, graphic.Value.Trim());
+            string file = AssetPath(Path.GetDirectoryName(path)!, graphic.Value);
             int width = (int)Math.Round(int.Parse(graphic.Attribute("Width")!.Value) * scale), h = (int)Math.Round(int.Parse(graphic.Attribute("Height")!.Value) * scale);
             if (scaled.Add(file))
             {

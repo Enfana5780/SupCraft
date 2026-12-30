@@ -36,7 +36,7 @@ public sealed class FontManagerWindow : Window
     readonly ComboBox target = new() { HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 240 };
     readonly TextBox search = new() { PlaceholderText = "搜索替换字体名称…" };
     readonly TextBlock summary = Appearance.Text("正在检查字体…", 12, "Muted");
-    readonly TextBox details = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap };
+    readonly TextBox details = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Menlo,Consolas,monospace"), FontSize = 12 };
     readonly StackPanel commands = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly TextBlock notice = Appearance.Text("选择一项或多项字体，再设置替换字体。保存时自动备份原 ASS。", 12, "Muted");
     FontCatalog? catalog;
@@ -48,10 +48,14 @@ public sealed class FontManagerWindow : Window
         this.paths = paths; this.directory = directory; this.changed = changed; this.log = log;
         Title = "SupCraft · 字体管理"; Width = 1000; Height = 740; MinWidth = 860; MinHeight = 650; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Appearance.Style(this);
+        target.ItemTemplate = new FuncDataTemplate<string>((item, _) =>
+        {
+            var text = Appearance.Text(item ?? "", 13); text.TextTrimming = TextTrimming.CharacterEllipsis; text.TextWrapping = TextWrapping.NoWrap; return text;
+        });
         var layout = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,*,Auto,150,Auto"), RowSpacing = 12 };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 18 };
         var title = Appearance.Text("字体管理", 22); title.FontWeight = FontWeight.SemiBold; header.Children.Add(title); Grid.SetColumn(summary, 1); header.Children.Add(summary);
-        var refresh = Button("重新检查", Refresh); Grid.SetColumn(refresh, 2); header.Children.Add(refresh); layout.Children.Add(header);
+        var refresh = Button("重新检查", Refresh, "aux"); Grid.SetColumn(refresh, 2); header.Children.Add(refresh); layout.Children.Add(header);
         var table = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 6 };
         table.Children.Add(Row(["状态", "字体名称", "使用范围", "替换为"], true));
         list.ItemsSource = rows;
@@ -67,12 +71,12 @@ public sealed class FontManagerWindow : Window
         Grid.SetRow(list, 1); table.Children.Add(list); var tableCard = Appearance.Card(table); Grid.SetRow(tableCard, 1); layout.Children.Add(tableCard);
         var replace = new Grid { ColumnDefinitions = new ColumnDefinitions("180,*,Auto,Auto"), ColumnSpacing = 8 }; replace.Children.Add(search); Grid.SetColumn(target, 1); replace.Children.Add(target);
         search.TextChanged += (_, _) => FilterTargets();
-        var set = Button("设置替换", () => { if (target.SelectedItem is not string name) { notice.Text = "请从列表选择可用的字体家族。"; return Task.CompletedTask; } foreach (var row in Selected()) row.Replacement = name; notice.Text = "替换已暂存，点击“保存替换”写入 ASS。"; return Task.CompletedTask; }); Grid.SetColumn(set, 2); replace.Children.Add(set);
+        var set = Button("设置替换", () => { if (target.SelectedItem is not string name) { notice.Text = "请从列表选择可用的字体家族。"; return Task.CompletedTask; } foreach (var row in Selected()) row.Replacement = name; notice.Text = "替换已暂存，点击“保存替换”写入 ASS。"; return Task.CompletedTask; }, "aux"); Grid.SetColumn(set, 2); replace.Children.Add(set);
         var reset = Button("清除替换", () => { foreach (var row in Selected()) row.Replacement = ""; return Task.CompletedTask; }); Grid.SetColumn(reset, 3); replace.Children.Add(reset);
         Grid.SetRow(replace, 2); layout.Children.Add(replace);
         Grid.SetRow(details, 3); layout.Children.Add(details);
         var footer = new StackPanel { Spacing = 10 }; notice.TextWrapping = TextWrapping.Wrap; footer.Children.Add(notice);
-        var save = Button("保存替换（自动备份）", Save); save.Classes.Add("primary"); commands.Children.Add(save); commands.Children.Add(Button("导出报告…", Export)); commands.Children.Add(Button("收集可用字体…", Collect));
+        var save = Button("保存替换（自动备份）", Save, "primary"); commands.Children.Add(save); commands.Children.Add(Button("导出报告…", Export)); commands.Children.Add(Button("收集可用字体…", Collect));
         commands.Children.Add(Button("关闭", () => { Close(); return Task.CompletedTask; })); footer.Children.Add(commands); Grid.SetRow(footer, 4); layout.Children.Add(footer); Content = layout;
         Opened += async (_, _) => await Run(Refresh);
         Closing += (_, args) => { if (saving) args.Cancel = true; };
@@ -84,9 +88,9 @@ public sealed class FontManagerWindow : Window
         for (int i = 0; i < values.Length; i++) { var text = Appearance.Text(values[i], 12, heading ? "Muted" : "Ink"); text.TextTrimming = TextTrimming.CharacterEllipsis; text.FontWeight = heading ? FontWeight.SemiBold : FontWeight.Normal; Grid.SetColumn(text, i); row.Children.Add(text); }
         return row;
     }
-    Button Button(string text, Func<Task> action)
+    Button Button(string text, Func<Task> action, string variant = "default")
     {
-        var button = new Button { Content = text }; button.Click += async (_, _) => await Run(action); return button;
+        var button = Appearance.NewButton(text, variant); button.Click += async (_, _) => await Run(action); return button;
     }
     async Task Run(Func<Task> action)
     {

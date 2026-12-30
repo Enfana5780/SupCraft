@@ -1,0 +1,4 @@
+#!/bin/bash
+# Called before upgrade. Settings and job history live in TRIM_PKGVAR and are kept.
+set -u
+exit 0

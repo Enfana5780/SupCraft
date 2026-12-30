@@ -1,0 +1,7 @@
+#!/bin/bash
+# Called after installation. Keep this script idempotent.
+set -u
+APP_DIR="${TRIM_APPDEST:-/var/apps/supcraft/target}"
+DATA_DIR="${TRIM_PKGVAR:-/var/apps/supcraft/var}"
+mkdir -p "${DATA_DIR}/logs" "${DATA_DIR}/cache" "${APP_DIR}/fonts" 2>/dev/null || true
+exit 0

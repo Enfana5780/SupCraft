@@ -32,7 +32,7 @@ def collect(resources, python, native_paths):
     (legal / 'source-index.json').write_text(json.dumps([entry for entry in sources if entry['component'] in pins], indent=2) + '\n', encoding='utf8')
     (legal / 'SOURCE-LOCATION.txt').write_text('Third-party source and build materials: https://github.com/Enfana5780/SupCraft/tree/main/legal\n', encoding='utf8')
     for name in DOCS:
-        shutil.copy2(PROJECT / name, resources / name)
+        shutil.copy2(PROJECT / "macos" / name, resources / name)
     records = {'schema': 1, 'generated_utc': datetime.now(timezone.utc).isoformat(), 'python': [], 'nuget': [], 'native': [], 'unresolved': []}
     query = r'''
 import importlib.metadata as m,json,sys

@@ -18,7 +18,7 @@ from collect_legal import collect as collect_legal
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
-VERSION = (PROJECT / "VERSION").read_text(encoding="utf8").strip()
+VERSION = (PROJECT / "macos" / "VERSION").read_text(encoding="utf8").strip()
 if not re.fullmatch(r"\d+\.\d+\.\d+", VERSION):
     raise ValueError("VERSION must contain major.minor.patch")
 

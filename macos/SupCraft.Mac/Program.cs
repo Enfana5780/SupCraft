@@ -45,8 +45,18 @@ public sealed class App : Application
         {
             if (desktop.Args?.Contains("--dark") == true) Appearance.Apply(true);
             var window = new MainWindow(); desktop.MainWindow = window;
+            string[] launchArgs = desktop.Args ?? [];
+            int pageIndex = Array.IndexOf(launchArgs, "--page");
+            if (pageIndex >= 0 && pageIndex + 1 < launchArgs.Length && launchArgs[pageIndex + 1] is "preview" or "mux")
+            {
+                int mediaIndex = Array.IndexOf(launchArgs, "--media-dir");
+                string? mediaDir = mediaIndex >= 0 && mediaIndex + 1 < launchArgs.Length ? launchArgs[mediaIndex + 1] : null;
+                string launchPage = launchArgs[pageIndex + 1];
+                window.Opened += (_, _) => window.OpenMediaPage(launchPage, mediaDir);
+            }
             if (desktop.Args?.Contains("--self-test-ui") == true)
             {
+                if (desktop.Args.Contains("--hdr")) window.EnableHdrBdnPreview();
                 if (desktop.Args.Contains("--compact")) { window.Width = window.MinWidth; window.Height = window.MinHeight; }
                 int preview = Array.IndexOf(desktop.Args, "--preview-ass");
                 if (preview >= 0 && preview + 1 < desktop.Args.Length) window.AddFiles([desktop.Args[preview + 1]]);

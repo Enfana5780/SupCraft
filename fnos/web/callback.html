@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>SupCraft · 飞牛授权</title>
+  <link rel="icon" type="image/png" href="./subforge.png">
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    (function () {
+      var mode = 'auto';
+      try { mode = localStorage.getItem('supcraft.theme') || 'auto'; } catch (e) {}
+      if (mode !== 'auto' && mode !== 'light' && mode !== 'dark') mode = 'auto';
+      var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.themeMode = mode;
+    })();
+  </script>
+</head>
+<body class="callback-body">
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.7l4.5 4.3L19 6.9"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.3l8.4 14.6a1.3 1.3 0 0 1-1.1 2H4.7a1.3 1.3 0 0 1-1.1-2Z"/><path d="M12 9.6v4.5"/><path d="M12 17.1h.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11.8a8 8 0 0 0-13.9-4.1"/><path d="M4.2 4.3v4h4"/><path d="M4 12.2a8 8 0 0 0 13.9 4.1"/><path d="M19.8 19.7v-4h-4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.2 6.2l11.6 11.6"/><path d="M17.8 6.2L6.2 17.8"/></symbol>
+  </svg>
+
+  <main class="callback-card" id="callbackCard" data-state="pending">
+    <div class="callback-brand">
+      <img src="./subforge.png" alt="" width="32" height="32">
+      <span>SupCraft</span>
+    </div>
+    <div class="callback-icon" id="callbackIcon" aria-hidden="true">
+      <svg class="icon spin"><use href="#i-refresh"></use></svg>
+    </div>
+    <h1 class="callback-title" id="callbackTitle">正在校验授权结果…</h1>
+    <p class="callback-text" id="callbackText">请稍候，不要关闭此窗口。</p>
+    <p class="callback-detail" id="callbackDetail" hidden></p>
+    <div class="callback-actions" id="callbackActions" hidden>
+      <a class="btn btn-primary" href="./">返回 SupCraft</a>
+      <button class="btn btn-ghost" type="button" id="callbackCloseButton" hidden>关闭窗口</button>
+    </div>
+    <p class="callback-foot">飞牛 fnOS 授权回调 · 仅用于 SupCraft 字幕目录授权</p>
+  </main>
+
+  <script type="module">
+    import { TrimApp } from './trim-web-app.js';
+
+    const PENDING_KEY = 'supcraft.auth.pending';
+    const MAX_AGE = 15 * 60 * 1000;
+    const ICONS = { pending: '#i-refresh', success: '#i-check', error: '#i-alert' };
+    const $ = (id) => document.getElementById(id);
+
+    function show(kind, title, text, detail) {
+      const iconBox = $('callbackIcon');
+      iconBox.className = 'callback-icon' + (kind === 'success' ? ' success' : kind === 'error' ? ' error' : '');
+      iconBox.innerHTML = '';
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', 'icon' + (kind === 'pending' ? ' spin' : ''));
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+      use.setAttribute('href', ICONS[kind] || ICONS.pending);
+      svg.appendChild(use);
+      iconBox.appendChild(svg);
+      $('callbackCard').dataset.state = kind;
+      $('callbackTitle').textContent = title;
+      $('callbackText').textContent = text;
+      const detailEl = $('callbackDetail');
+      detailEl.hidden = !detail;
+      detailEl.textContent = detail || '';
+    }
+
+    function setActions(showClose) {
+      $('callbackActions').hidden = false;
+      $('callbackCloseButton').hidden = !showClose;
+    }
+
+    function hasOpener() {
+      try { return !!(window.opener && !window.opener.closed); } catch { return false; }
+    }
+
+    function notify(result) {
+      try {
+        if (hasOpener()) {
+          window.opener.postMessage({ type: 'supcraft:auth-result', result }, window.location.origin);
+          return true;
+        }
+      } catch (error) {
+        console.warn('postMessage failed', error);
+      }
+      return false;
+    }
+
+    function sanitize(raw) {
+      if (!raw || typeof raw !== 'object') return null;
+      const result = {};
+      if (typeof raw.status === 'string') result.status = raw.status.slice(0, 40);
+      if (typeof raw.error === 'string') result.error = raw.error.slice(0, 200);
+      if (typeof raw.method === 'string') result.method = raw.method.slice(0, 40);
+      if (typeof raw.appName === 'string') result.appName = raw.appName.slice(0, 80);
+      if (typeof raw.state === 'string') result.state = raw.state.slice(0, 256);
+      if (Array.isArray(raw.path)) {
+        result.path = raw.path.filter((item) => typeof item === 'string').slice(0, 50).map((item) => item.slice(0, 1024));
+      }
+      return result;
+    }
+
+    function readPending() {
+      try {
+        const raw = localStorage.getItem(PENDING_KEY);
+        if (!raw) return null;
+        const pending = JSON.parse(raw);
+        if (!pending || typeof pending !== 'object' || typeof pending.state !== 'string' || !pending.state) return null;
+        const age = Date.now() - Number(pending.createdAt || 0);
+        if (!Number.isFinite(age) || age < 0 || age > MAX_AGE) return null;
+        return pending;
+      } catch { return null; }
+    }
+
+    function fail(title, text, detail, result) {
+      show('error', title, text, detail);
+      setActions(hasOpener());
+      if (result) notify(result);
+    }
+
+    try {
+      const sdk = new TrimApp({ appName: 'supcraft' });
+      let raw = null;
+      try { raw = sdk.parseAppAuthCallback(window.location.href); } catch (error) { console.warn('parse callback failed', error); }
+      const result = sanitize(raw);
+      const pending = readPending();
+      const hasParams = !!(result && (result.state || result.status || result.error || result.method || result.appName || result.path));
+      const method = result && typeof result.method === 'string' ? result.method : '';
+      const appName = result && typeof result.appName === 'string' ? result.appName : '';
+      const stateValue = result && typeof result.state === 'string' ? result.state : '';
+      const methodOk = !method || method === 'pickSharedFile';
+      const appOk = !appName || appName === 'supcraft';
+      const pendingMethodOk = !pending || !pending.method || pending.method === 'pickSharedFile';
+      const stateOk = !!(pending && stateValue && pending.state === stateValue);
+
+      if (!result || !hasParams) {
+        fail('缺少授权参数', '此页面用于接收飞牛授权结果，请从 SupCraft 的目录选择窗口重新发起授权。', '未在回调地址中发现有效的授权参数。', null);
+      } else if (!stateOk) {
+        fail(
+          '授权校验失败',
+          '授权状态不匹配或授权会话已失效。请关闭此窗口，并在 SupCraft 中重新发起授权。',
+          stateValue ? '随机 state 校验未通过。' : '回调缺少 state 参数。',
+          { status: 'error', error: 'state_mismatch', state: stateValue || undefined }
+        );
+      } else if (!methodOk || !appOk || !pendingMethodOk) {
+        const detail = [
+          method && method !== 'pickSharedFile' ? '授权方式不匹配：' + method : '',
+          appName && appName !== 'supcraft' ? '应用标识不匹配：' + appName : ''
+        ].filter(Boolean).join('；');
+        fail('授权校验失败', '回调来源信息与本次授权不匹配，已拒绝该结果。请关闭此窗口后重新发起授权。', detail, { status: 'error', error: 'invalid_callback', state: stateValue });
+      } else if (result.status === 'error' || result.error) {
+        const code = result.error || 'unknown_error';
+        const message = code === 'access_denied' ? '授权被拒绝。' : '授权未完成：' + code;
+        show('error', '授权未完成', '请关闭此窗口，回到 SupCraft 后可重新发起授权。', message);
+        setActions(hasOpener());
+        notify(result);
+      } else {
+        const posted = notify(result);
+        show(
+          'success',
+          '授权完成',
+          posted ? '正在返回 SupCraft 并刷新授权目录…' : '授权结果已收到。请返回 SupCraft 页面，授权目录会自动刷新；如未刷新，请在目录选择窗口中点击“刷新”。',
+          ''
+        );
+        setActions(false);
+        if (posted) setTimeout(() => { try { window.close(); } catch { /* ignore */ } }, 480);
+      }
+    } catch (error) {
+      fail('无法处理授权结果', '请在 SupCraft 中重新发起授权。', error && error.message ? error.message : String(error), null);
+      notify({ status: 'error', error: 'invalid_callback' });
+    }
+
+    $('callbackCloseButton').addEventListener('click', () => { try { window.close(); } catch { /* ignore */ } });
+  </script>
+</body>
+</html>

@@ -41,18 +41,77 @@ static class Program
         File.WriteAllText(source, Script); Require(AssDocument.Read(source).Fonts.Contains("Arial"), "Font reference parser");
         Require(ConversionService.Config("/app/quant.dylib").Contains("use_gpu=0\n"), "GPU default must match Windows CPU default");
         Require(ConversionService.Config("/app/quant.dylib", true).Contains("use_gpu=1\n"), "GPU opt-in");
+        Require(ConversionService.SafeName("字幕 01") == "字幕 01", "Unicode subtitle names must be preserved");
+        Require(ConversionService.SafeName("字幕【测试】 [01]  (A)！？，。") == "字幕【测试】 [01]  (A)！？，。", "Punctuation, brackets and repeated spaces must be preserved");
+        bool windows = OperatingSystem.IsWindows();
+        Require(ConversionService.SafeName("a/b:c") == (windows ? "a_b_c" : "a_b:c"), "Platform filename characters must match filesystem rules");
+        Require(ConversionService.SafeName("a/b\\c:d\u0001e") == (windows ? "a_b_c_d_e" : "a_b\\c:d_e"), "Separators and control characters must be replaced safely");
+        Require(ConversionService.SafeName("a<b>c\"d|e?f*g") == (windows ? "a_b_c_d_e_f_g" : "a<b>c\"d|e?f*g"), "Windows illegal filename characters must only be replaced on Windows");
+        Require(ConversionService.SafeName(" leading  name") == " leading  name", "Leading and repeated spaces must be preserved");
+        Require(ConversionService.SafeName("..") == "subtitle", "Empty safe names must fall back to subtitle");
+        string longName = ConversionService.SafeName(string.Concat(Enumerable.Repeat("😀", 100)));
+        Require(longName.Length > 0 && System.Text.Encoding.UTF8.GetByteCount(longName) <= 244 && !char.IsHighSurrogate(longName[^1]), "UTF-8 filename length must be bounded without splitting characters");
+        Require(ConversionService.SafeLanguage("zho") == "zho" && ConversionService.SafeLanguage("中文") == "und", "Language codes must stay ASCII");
+        string pngDirectory = Path.Combine(root, "png-collision"); Directory.CreateDirectory(pngDirectory);
+        File.WriteAllText(Path.Combine(pngDirectory, "clip_000000.png"), "existing");
+        Require(ConversionService.UniqueName("clip.ass", pngDirectory, new HashSet<string>()) == "clip_2", "BDN PNG prefix collision must be reserved");
+        string bracketDirectory = Path.Combine(root, "bracket-collision"); Directory.CreateDirectory(bracketDirectory);
+        File.WriteAllText(Path.Combine(bracketDirectory, "a[b]_000000.png"), "existing");
+        Require(ConversionService.UniqueName("a[b].ass", bracketDirectory, new HashSet<string>()) == "a[b]_2", "Literal BDN PNG prefix collision must be reserved");
+        string literalDirectory = Path.Combine(root, "literal-collision"); Directory.CreateDirectory(literalDirectory);
+        File.WriteAllText(Path.Combine(literalDirectory, "ab_000000.png"), "other");
+        Require(ConversionService.UniqueName("a[b].ass", literalDirectory, new HashSet<string>()) == "a[b]", "BDN PNG collision checks must match literally instead of as wildcards");
+        string longCollisionDirectory = Path.Combine(root, "long-collision"); Directory.CreateDirectory(longCollisionDirectory);
+        string longStem = ConversionService.SafeName(new string('字', 300));
+        File.WriteAllText(Path.Combine(longCollisionDirectory, longStem + "_000000.png"), "existing");
+        string longUnique = ConversionService.UniqueName(new string('字', 300) + ".ass", longCollisionDirectory, new HashSet<string>());
+        Require(longUnique.EndsWith("_2", StringComparison.Ordinal) && System.Text.Encoding.UTF8.GetByteCount(longUnique) <= 244, "Collision suffixes must respect the filename byte limit");
         FontEditingChecks(root);
         Reject(() => ConversionService.AssetPath(root, "../outside.png"));
         Reject(() => ConversionService.AssetPath(root, "/outside.png"));
+        Reject(() => ConversionService.AssetPath(root, "child/../../outside.png"));
+        Require(ConversionService.AssetPath(root, " leading.png") == Path.Combine(root, " leading.png"), "Leading-space asset references must be preserved");
+        string leadingAsset = Path.Combine(root, " leading.png"); File.WriteAllText(leadingAsset, "png");
+        string leadingXml = Path.Combine(root, "leading-graphic.xml");
+        new XDocument(new XElement("BDN", new XElement("Events", new XElement("Event", new XElement("Graphic", " leading.png"))))).Save(leadingXml);
+        ConversionService.ValidateBdn(leadingXml);
+        File.Delete(leadingAsset); File.WriteAllText(Path.Combine(root, "leading.png"), "png");
+        Reject(() => ConversionService.ValidateBdn(leadingXml));
         var runner = new FakeRunner(); var tools = new Toolchain(source, source, source); var service = new ConversionService(tools, runner);
         string output = Path.Combine(root, "输出目录"); Directory.CreateDirectory(output);
         File.WriteAllText(Path.Combine(output, "subtitle.sup"), "Existing user output");
         var options = new ConversionOptions(output, null, Format: OutputFormat.Both, UseGpu: true);
         var made = await service.ConvertAsync(source, options, new HashSet<string>(), Console.WriteLine, CancellationToken.None);
         Require(made.Count == 2 && runner.Renders == 2 && runner.ConfiguredGpu, "Both outputs, tail retry and GPU configuration");
+        Require(made.Any(path => path.EndsWith("字幕.sup", StringComparison.Ordinal)), "Unicode output name missing");
         Require(File.ReadAllText(Path.Combine(output, "subtitle.sup")) == "Existing user output", "Previous output overwritten");
+        int titleIndex = runner.RendererArguments.IndexOf("-t");
+        Require(titleIndex >= 0 && titleIndex + 1 < runner.RendererArguments.Count && runner.RendererArguments[titleIndex + 1].Length > 0 && runner.RendererArguments[titleIndex + 1].All(value => value <= 0x7f), "Renderer must receive a safe ASCII internal title");
+        Require(!runner.RendererArguments.Any(value => value.Contains("字幕", StringComparison.Ordinal)) && !runner.EncoderArguments.Any(value => value.Contains("字幕", StringComparison.Ordinal)), "Final output filename must not be passed to tools");
         ConversionService.ValidateBdn(made.Single(p => p.EndsWith(".xml")));
         ConversionService.ValidateSup(made.Single(p => p.EndsWith(".sup")), 3.2);
+        string specialName = "字幕【测试】 [01]  标题！";
+        string specialInput = Path.Combine(root, specialName + ".ass"); File.WriteAllText(specialInput, Script);
+        string specialOutput = Path.Combine(root, "special-output");
+        var specialMade = await service.ConvertAsync(specialInput, new ConversionOptions(specialOutput, null, Format: OutputFormat.Both), new HashSet<string>(), Console.WriteLine, CancellationToken.None);
+        Require(specialMade.Count == 2 && specialMade.Contains(Path.Combine(specialOutput, specialName + ".sup")) && specialMade.Contains(Path.Combine(specialOutput, specialName + ".xml")), "Chinese punctuation, brackets and repeated spaces must survive in output names");
+        ConversionService.ValidateBdn(specialMade.Single(p => p.EndsWith(".xml")));
+        ConversionService.ValidateSup(specialMade.Single(p => p.EndsWith(".sup")), 3.2);
+        string specialXml = specialMade.Single(p => p.EndsWith(".xml"));
+        Require(XDocument.Load(specialXml).Descendants("Graphic").All(g => g.Value.StartsWith(specialName + "_", StringComparison.Ordinal) && File.Exists(Path.Combine(specialOutput, g.Value))), "Published BDN PNGs must match the final output name");
+        string leadingName = "  前导空格 标题";
+        string leadingInput = Path.Combine(root, leadingName + ".ass"); File.WriteAllText(leadingInput, Script);
+        string leadingOutput = Path.Combine(root, "leading-output");
+        var leadingMade = await service.ConvertAsync(leadingInput, new ConversionOptions(leadingOutput, null, Format: OutputFormat.Both), new HashSet<string>(), Console.WriteLine, CancellationToken.None);
+        Require(leadingMade.Count == 2 && leadingMade.Contains(Path.Combine(leadingOutput, leadingName + ".sup")) && leadingMade.Contains(Path.Combine(leadingOutput, leadingName + ".xml")), "Leading spaces must survive in output names");
+        string leadingOutputXml = leadingMade.Single(p => p.EndsWith(".xml"));
+        ConversionService.ValidateBdn(leadingOutputXml);
+        ConversionService.ValidateSup(leadingMade.Single(p => p.EndsWith(".sup")), 3.2);
+        Require(XDocument.Load(leadingOutputXml).Descendants("Graphic").All(g => g.Value.StartsWith(leadingName + "_", StringComparison.Ordinal) && File.Exists(Path.Combine(leadingOutput, g.Value))), "Published BDN PNGs must preserve leading spaces");
+        string customTemp = Path.Combine(root, "custom-temp");
+        var tempOptions = options with { OutputDirectory = Path.Combine(root, "temp-output"), Format = OutputFormat.Bdn, TempDirectory = customTemp, KeepWorkOnFailure = false };
+        await service.ConvertAsync(source, tempOptions, new HashSet<string>(), Console.WriteLine, CancellationToken.None);
+        Require(!Directory.Exists(customTemp) || !Directory.EnumerateFileSystemEntries(customTemp).Any(), "Custom temp directory was not cleaned");
         string highDir = Path.Combine(root, "high");
         var high = await service.ConvertAsync(source, options with { OutputDirectory = highDir, Height = 2160, Format = OutputFormat.Bdn }, new HashSet<string>(), Console.WriteLine, CancellationToken.None);
         var xml = XDocument.Load(high[0]); Require(xml.Descendants("Format").Single().Attribute("VideoFormat")!.Value == "2160p", "High BDN metadata");
@@ -134,7 +193,7 @@ static class Program
         await new ToolRunner().RunAsync(executable, ["--convert", "--input", input, "--output", Path.Combine(root, "bundle-cli"), "--fonts", fonts, "--format", "both", "--fps", "23.976", "--gpu"], root, null, Console.WriteLine, CancellationToken.None);
         string localInput = Path.Combine(root, "source output.ass"); File.Copy(input, localInput);
         await new ToolRunner().RunAsync(executable, ["--convert", "--input", localInput, "--fonts", fonts, "--format", "bdn"], root, null, Console.WriteLine, CancellationToken.None);
-        ConversionService.ValidateBdn(Path.Combine(root, "source_output.xml"));
+        ConversionService.ValidateBdn(Path.Combine(root, "source output.xml"));
         Console.WriteLine("PASS: native packaged CLI, SUP + BDN, directory fonts, CPU default, GPU opt-in, source-directory output.");
     }
     static async Task RenderOnly(string renderer, string fixture, string root)
@@ -157,17 +216,19 @@ static class Program
     sealed class FakeRunner : IToolRunner
     {
         public int Renders; public bool ConfiguredGpu;
+        public readonly List<string> RendererArguments = new List<string>(), EncoderArguments = new List<string>();
         public Task RunAsync(string executable, IReadOnlyList<string> arguments, string work, IReadOnlyDictionary<string, string>? environment, Action<string> log, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (environment == null)
             {
-                Renders++; string image = Path.Combine(work, "image.png"); using var bitmap = new SKBitmap(40, 20); bitmap.Erase(SKColors.White); using var encoded = SKImage.FromBitmap(bitmap).Encode(SKEncodedImageFormat.Png, 100); File.WriteAllBytes(image, encoded.ToArray());
+                Renders++; RendererArguments.AddRange(arguments); string image = Path.Combine(work, "image.png"); using var bitmap = new SKBitmap(40, 20); bitmap.Erase(SKColors.White); using var encoded = SKImage.FromBitmap(bitmap).Encode(SKEncodedImageFormat.Png, 100); File.WriteAllBytes(image, encoded.ToArray());
                 string tail = Renders == 1 ? "00:00:00:12" : "00:00:03:05";
                 new XDocument(new XElement("BDN", new XElement("Description", new XElement("Format", new XAttribute("VideoFormat", "1080p"))), new XElement("Events", new XElement("Event", new XAttribute("OutTC", tail), new XElement("Graphic", new XAttribute("Width", 40), new XAttribute("Height", 20), new XAttribute("X", 10), new XAttribute("Y", 10), "image.png"))))).Save(Path.Combine(work, "bdn.xml"));
             }
             else
             {
+                EncoderArguments.AddRange(arguments);
                 string config = File.ReadAllText(environment["SUPCRAFT_JOB_CONFIG"]); ConfiguredGpu = config.Contains("use_gpu=1");
                 byte[] data = new byte[13]; data[0] = (byte)'P'; data[1] = (byte)'G'; BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(2, 4), 4 * 90000); File.WriteAllBytes(arguments[^1], data);
             }

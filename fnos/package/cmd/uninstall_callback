@@ -1,0 +1,4 @@
+#!/bin/bash
+# Called before uninstall. Keep user data; fnOS removes the package directory.
+set -u
+exit 0

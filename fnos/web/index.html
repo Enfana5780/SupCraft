@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>SupCraft · 字幕转换</title>
+  <script>
+    (function () {
+      if (location.pathname !== '/app/supcraft') return;
+      var base = document.createElement('base');
+      base.href = '/app/supcraft/';
+      document.head.appendChild(base);
+    })();
+  </script>
+  <link rel="icon" type="image/png" href="./subforge.png">
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    (function () {
+      var mode = 'auto';
+      try { mode = localStorage.getItem('supcraft.theme') || 'auto'; } catch (e) {}
+      if (mode !== 'auto' && mode !== 'light' && mode !== 'dark') mode = 'auto';
+      var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      document.documentElement.dataset.themeMode = mode;
+    })();
+  </script>
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <symbol id="i-workbench" viewBox="0 0 24 24"><path d="M4 7h7.4"/><path d="M16.6 7H20"/><circle cx="14" cy="7" r="2.4"/><path d="M4 12h2.6"/><path d="M11.6 12H20"/><circle cx="9" cy="12" r="2.4"/><path d="M4 17h10.6"/><path d="M19.4 17H20"/><circle cx="17" cy="17" r="2.4"/></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M8.6 6.6h10.8"/><path d="M8.6 12h10.8"/><path d="M8.6 17.4h7"/><circle cx="4.8" cy="6.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.4" r="1.1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.6h4.1l2.2-5.7 3.7 10.1 2.2-4.4H21"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3.4" y="4.8" width="17.2" height="11.6" rx="2.4"/><path d="M8.6 19.8h6.8"/><path d="M12 16.4v3.4"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.8"/><path d="M12 3.4v2.1"/><path d="M12 18.5v2.1"/><path d="M3.4 12h2.1"/><path d="M18.5 12h2.1"/><path d="M5.9 5.9l1.5 1.5"/><path d="M16.6 16.6l1.5 1.5"/><path d="M18.1 5.9l-1.5 1.5"/><path d="M7.4 16.6l-1.5 1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.6 14.4A8.1 8.1 0 0 1 9.6 4.4a8.2 8.2 0 1 0 10 10Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.6 8.1V6.9a2 2 0 0 1 2-2h3.6l2.1 2.3h5.2a2 2 0 0 1 2 2v9.9a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2Z"/><path d="M3.6 9.4h16.9"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.6 8.1V6.9a2 2 0 0 1 2-2h3.6l2.1 2.3h5.2a2 2 0 0 1 2 2v9.9a2 2 0 0 1-2 2H5.6a2 2 0 0 1-2-2Z"/><path d="M12 11.4v5"/><path d="M9.5 13.9h5"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3.8 8.6V6.9a2 2 0 0 1 2-2h3.8l2 2.2h5.6a2 2 0 0 1 2 2v1.3"/><path d="M4.1 10.5h15.2a1.3 1.3 0 0 1 1.25 1.65l-1.55 5.2a2.1 2.1 0 0 1-2.02 1.5H6.9a2.1 2.1 0 0 1-2.02-1.5l-1.55-5.2A1.3 1.3 0 0 1 4.1 10.5Z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11.8a8 8 0 0 0-13.9-4.1"/><path d="M4.2 4.3v4h4"/><path d="M4 12.2a8 8 0 0 0 13.9 4.1"/><path d="M19.8 19.7v-4h-4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="M15.6 15.6l4.4 4.4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.2 6.2l11.6 11.6"/><path d="M17.8 6.2L6.2 17.8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.7l4.5 4.3L19 6.9"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6.4 9.4l5.6 5.6 5.6-5.6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="M9.4 6.4L15 12l-5.6 5.6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5.6"/><path d="M6.4 11.2L12 5.6l5.6 5.6"/></symbol>
+    <symbol id="i-file-sub" viewBox="0 0 24 24"><path d="M6.6 3.8h7L18 8.2v10a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z"/><path d="M13.4 3.9v4.4h4.5"/><path d="M8 12.2h7.2"/><path d="M8 15.7h4.4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6.6 3.8h7L18 8.2v10a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z"/><path d="M13.4 3.9v4.4h4.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.2 5.7l10.2 6.3-10.2 6.3Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.6" y="6.6" width="10.8" height="10.8" rx="2.4"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 5v5h-5"/><path d="M19.2 10a8 8 0 1 0 .5 4.6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.8 7h14.4"/><path d="M9.2 7V5.3a1.3 1.3 0 0 1 1.3-1.3h3a1.3 1.3 0 0 1 1.3 1.3V7"/><path d="M6.7 7l.8 11.1a1.8 1.8 0 0 0 1.8 1.7h5.4a1.8 1.8 0 0 0 1.8-1.7L17.3 7"/><path d="M10.2 10.8v5.4"/><path d="M13.8 10.8v5.4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.3l8.4 14.6a1.3 1.3 0 0 1-1.1 2H4.7a1.3 1.3 0 0 1-1.1-2Z"/><path d="M12 9.6v4.5"/><path d="M12 17.1h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 11.2v5"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4v5l3.1 2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.8" y="8.8" width="10.6" height="10.6" rx="2.2"/><path d="M5.6 15.2V6.4a2 2 0 0 1 2-2h8.6"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M5 7.4V5.4h14v2"/><path d="M12 5.6v13"/><path d="M8.8 18.6h6.4"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3.2" y="5" width="17.6" height="14" rx="2.2"/><path d="M7.2 10l2.8 2.2-2.8 2.2"/><path d="M12.4 14.6h4.2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.4" cy="15.4" r="3.6"/><path d="M11 12.8l8.4-8.4"/><path d="M16.6 7.2L19 9.6"/><path d="M14.1 9.7l1.8 1.8"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4.2 13.4l2.1-7a2 2 0 0 1 1.9-1.4h7.6a2 2 0 0 1 1.9 1.4l2.1 7"/><path d="M4.2 13.4v4.1a2 2 0 0 0 2 2h11.6a2 2 0 0 0 2-2v-4.1h-4.4l-1.2 2.1H9.8L8.6 13.4Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.8 12s3.4-6 9.2-6 9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6Z"/><circle cx="12" cy="12" r="2.7"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="M12 3.4l8 4.3v8.6l-8 4.3-8-4.3V7.7Z"/><path d="M4.2 7.8L12 12l7.8-4.2"/><path d="M12 12v8.4"/><path d="M8.2 5.8l7.8 4.3"/></symbol>
+    <symbol id="i-switch" viewBox="0 0 24 24"><path d="M4 8h14.4"/><path d="M15 4.6L18.6 8 15 11.4"/><path d="M20 16H5.6"/><path d="M9 12.6L5.4 16 9 19.4"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="M14.6 6.4L9 12l5.6 5.6"/></symbol>
+  </svg>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <a class="brand" href="#workbench" id="brandLink" aria-label="SupCraft 字幕转换与封装">
+        <img class="brand-mark" src="./subforge.png" alt="" width="34" height="34">
+        <span class="brand-word">SupCraft</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-sub">字幕转换与封装</span>
+      </a>
+      <nav class="main-nav" aria-label="主导航">
+        <button class="nav-item" type="button" id="navWorkbench" data-view="workbench" aria-current="page">
+          <svg class="icon" aria-hidden="true"><use href="#i-workbench"></use></svg><span>转换工作台</span>
+        </button>
+        <button class="nav-item" type="button" id="navPreview" data-view="preview">
+          <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg><span>SUP 预览</span>
+        </button>
+        <button class="nav-item" type="button" id="navMux" data-view="mux">
+          <svg class="icon" aria-hidden="true"><use href="#i-package"></use></svg><span>MKV 封装</span>
+        </button>
+        <button class="nav-item" type="button" id="navJobs" data-view="jobs">
+          <svg class="icon" aria-hidden="true"><use href="#i-queue"></use></svg><span>任务队列</span>
+          <span class="nav-badge" id="navJobBadge" hidden>0</span>
+        </button>
+        <button class="nav-item" type="button" id="statusButton" aria-expanded="false" aria-controls="statusPopover">
+          <svg class="icon" aria-hidden="true"><use href="#i-pulse"></use></svg><span>服务状态</span>
+          <span class="status-dot" id="navStatusDot" data-state="connecting" aria-hidden="true"></span>
+        </button>
+      </nav>
+      <div class="header-actions">
+        <button class="icon-btn" type="button" id="themeButton" aria-label="切换主题" title="切换主题">
+          <svg class="icon" aria-hidden="true"><use id="themeIconUse" href="#i-monitor"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div class="status-popover" id="statusPopover" role="dialog" aria-label="服务状态" hidden>
+      <div class="pop-head">
+        <h2>服务状态</h2>
+        <button class="icon-btn sm" type="button" id="statusPopoverClose" aria-label="关闭服务状态">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+      <div id="statusPopoverBody"></div>
+      <div class="pop-foot">
+        <span class="pop-note">来自本机 SupCraft 服务</span>
+        <button class="btn btn-ghost btn-sm" type="button" id="statusRefreshButton">
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>重新检测</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="notice-bar" id="noticeBar" role="alert" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+      <div class="notice-text" id="noticeText"></div>
+      <button class="icon-btn sm" type="button" id="noticeClose" aria-label="关闭提示">
+        <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+    </div>
+
+    <section class="view" id="view-workbench" aria-label="转换工作台">
+      <div class="workbench">
+        <section class="panel files-panel" aria-labelledby="filesTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="filesTitle">字幕文件</h2>
+              <p class="panel-sub" id="fileSummary">尚未添加字幕目录</p>
+            </div>
+            <div class="panel-actions">
+              <button class="btn btn-soft" type="button" id="addSourceButton">
+                <svg class="icon" aria-hidden="true"><use href="#i-folder-plus"></use></svg><span>添加目录</span>
+              </button>
+              <button class="btn btn-ghost" type="button" id="scanButton" disabled>
+                <svg class="icon" id="scanIcon" aria-hidden="true"><use href="#i-refresh"></use></svg><span id="scanLabel">扫描</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="source-strip" id="sourceStrip" hidden></div>
+
+          <div class="file-toolbar" id="fileToolbar" hidden>
+            <label class="search-box">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input id="fileSearch" type="search" placeholder="搜索文件名或路径" autocomplete="off" spellcheck="false" aria-label="搜索字幕文件">
+              <button class="search-clear" type="button" id="searchClear" aria-label="清除搜索" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+              </button>
+            </label>
+            <select id="fileFilter" class="select compact" aria-label="筛选字幕文件">
+              <option value="all">全部文件</option>
+              <option value="selected">仅已选</option>
+              <option value="unselected">仅未选</option>
+            </select>
+          </div>
+
+          <div class="bulk-bar" id="bulkBar" hidden>
+            <label class="check-line" id="selectAllWrap">
+              <input type="checkbox" id="selectAll">
+              <span class="check-ui" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              <span>全选当前结果</span>
+              <span class="select-all-count" id="selectAllCount"></span>
+            </label>
+            <span class="bulk-meta" id="fileMeta">0 个文件</span>
+          </div>
+
+          <div class="file-table" id="fileTableWrap" hidden>
+            <div class="file-thead" aria-hidden="true">
+              <span></span>
+              <span>文件名与路径</span>
+              <span class="ta-right">大小</span>
+              <span class="ta-right">修改时间</span>
+            </div>
+            <div class="file-tbody" id="fileList" role="listbox" aria-multiselectable="true" aria-label="字幕文件列表"></div>
+          </div>
+
+          <div class="empty-state" id="fileEmpty">
+            <div class="empty-art" id="fileEmptyArt"></div>
+            <h3 id="fileEmptyTitle">还没有字幕目录</h3>
+            <p id="fileEmptyDesc">添加已授权的字幕目录，扫描其中的 .ass 文件后即可开始转换。</p>
+            <div class="empty-actions" id="fileEmptyActions"></div>
+          </div>
+
+        </section>
+
+        <aside class="panel settings-panel" aria-labelledby="settingsTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="settingsTitle">转换设置</h2>
+            </div>
+            <button class="link-btn" type="button" id="resetOptionsButton" title="将转换参数恢复为默认值">恢复默认</button>
+          </header>
+
+          <div class="settings-scroll">
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label" id="formatLabel">输出格式</span>
+              </div>
+              <div class="segmented" id="formatSeg" role="radiogroup" aria-labelledby="formatLabel">
+                <button class="seg-btn" type="button" role="radio" aria-checked="true" data-format="sup">SUP</button>
+                <button class="seg-btn" type="button" role="radio" aria-checked="false" data-format="bdn">BDN</button>
+                <button class="seg-btn" type="button" role="radio" aria-checked="false" data-format="both">SUP + BDN</button>
+              </div>
+              <p class="field-error" id="formatError"></p>
+            </div>
+
+            <div class="grid-2">
+              <div class="field-group">
+                <label class="field-label" for="resolution">分辨率</label>
+                <select id="resolution" class="select">
+                  <option value="720">720p</option>
+                  <option value="1080">1080p</option>
+                  <option value="1440">1440p（仅 BDN）</option>
+                  <option value="2160">2160p（仅 BDN）</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="frameRate">帧率</label>
+                <select id="frameRate" class="select">
+                  <option value="23.976">23.976</option>
+                  <option value="24">24</option>
+                  <option value="25">25</option>
+                  <option value="29.97">29.97</option>
+                  <option value="50">50</option>
+                  <option value="59.94">59.94</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="outputDirectory">输出目录 <span class="tag tag-req">必填</span></label>
+              </div>
+              <div class="path-row">
+                <input id="outputDirectory" class="input mono" type="text" placeholder="/vol1/1000/Media/输出" autocomplete="off" spellcheck="false">
+                <button class="btn btn-ghost" type="button" id="outputPickButton">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg><span>选择</span>
+                </button>
+              </div>
+              <p class="field-error" id="outputError"></p>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="fontDirectory">字体目录 <span class="tag tag-opt">可选</span></label>
+              </div>
+              <div class="path-row">
+                <input id="fontDirectory" class="input mono" type="text" placeholder="留空：系统字体 + 内置 Noto 兜底" autocomplete="off" spellcheck="false">
+                <button class="btn btn-ghost" type="button" id="fontPickButton">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg><span>选择</span>
+                </button>
+              </div>
+              <p class="field-error" id="fontError"></p>
+              <button class="btn btn-soft btn-block font-check-btn" type="button" id="fontCheckButton">
+                <svg class="icon" aria-hidden="true"><use href="#i-type"></use></svg>
+                <span>字体检查与替换</span>
+                <span class="pill-soft" id="fontReplaceBadge" hidden></span>
+              </button>
+              <label class="check-line builtin-line">
+                <input type="checkbox" id="useBuiltinFallback" checked>
+                <span class="check-ui" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+                <span>缺失字体时使用内置 Noto Sans CJK SC 兜底</span>
+              </label>
+            </div>
+
+            <details class="advanced" id="advancedPanel">
+              <summary>
+                <svg class="icon lead" aria-hidden="true"><use href="#i-workbench"></use></svg>
+                <span>高级选项</span>
+                <span class="adv-summary" id="advancedSummary">默认参数</span>
+                <svg class="icon chev" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+              </summary>
+              <div class="advanced-body">
+                <div class="grid-2">
+                  <div class="field-group">
+                    <label class="field-label" for="language">语言代码</label>
+                    <input id="language" class="input" type="text" value="zho" maxlength="3" placeholder="zho" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <p class="field-error" id="languageError"></p>
+                  </div>
+                  <div class="field-group" id="dimRow">
+                    <label class="field-label" for="dimPercent">亮度缩减 %</label>
+                    <input id="dimPercent" class="input" type="number" inputmode="numeric" min="0" max="100" step="1" value="33">
+                    <p class="field-error" id="dimPercentError"></p>
+                  </div>
+                </div>
+                <div class="opt-row" id="hdrRow">
+                  <span class="opt-text">
+                    <span class="opt-title">HDR / BT.2020</span>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="hdr" aria-label="HDR / BT.2020"><span class="switch-ui"></span></label>
+                </div>
+                <div class="opt-row" id="paletteRow">
+                  <span class="opt-text">
+                    <span class="opt-title">调色板 PNG</span>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="palettePng" checked aria-label="调色板 PNG"><span class="switch-ui"></span></label>
+                </div>
+                <div class="opt-row" id="gpuRow">
+                  <span class="opt-text">
+                    <span class="opt-title">GPU 加速</span>
+                    <span class="opt-desc" id="gpuDesc">OpenCL 编码，不可用时自动回退 CPU</span>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="useGpu" aria-label="GPU 加速"><span class="switch-ui"></span></label>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="run-panel">
+            <div class="run-line">
+              <span class="run-status"><span class="run-dot" id="runDot"></span><span id="runStatus">就绪</span></span>
+              <span class="run-elapsed" id="runElapsed">00:00:00</span>
+            </div>
+            <div class="progress" aria-hidden="true"><div class="progress-bar" id="runProgressBar"></div></div>
+            <div class="run-actions">
+              <button class="btn btn-primary btn-start" type="button" id="startButton">
+                <svg class="icon" id="startIcon" aria-hidden="true"><use id="startIconUse" href="#i-play"></use></svg>
+                <span id="startLabel">开始转换</span>
+              </button>
+              <button class="btn btn-ghost btn-cancel" type="button" id="cancelRunButton" disabled>
+                <svg class="icon" aria-hidden="true"><use href="#i-stop"></use></svg><span>取消</span>
+              </button>
+            </div>
+            <p class="run-error" id="runError" hidden></p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="view" id="view-preview" aria-label="SUP 预览" hidden>
+      <div class="preview-layout">
+        <aside class="panel sup-panel" aria-labelledby="supListTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="supListTitle">SUP 字幕</h2>
+              <p class="panel-sub" id="supListSummary">尚未选择 SUP 目录</p>
+            </div>
+            <div class="panel-actions">
+              <button class="btn btn-soft btn-sm" type="button" id="supDirButton" title="临时切换 SUP 预览目录，不修改工作台设置">
+                <svg class="icon" aria-hidden="true"><use href="#i-switch"></use></svg><span>切换</span>
+              </button>
+              <button class="btn btn-ghost btn-sm" type="button" id="supRefreshButton" title="刷新 SUP 列表">
+                <svg class="icon" id="supRefreshIcon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>刷新</span>
+              </button>
+            </div>
+          </header>
+          <div class="sup-dirbar">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg>
+            <span class="sup-dir-path mono" id="supDirPath">未选择目录</span>
+            <span class="sup-dir-tag" id="supDirTag" hidden>工作台输出</span>
+            <button class="link-btn" type="button" id="supDirResetButton" hidden>用输出目录</button>
+          </div>
+          <div class="file-toolbar sup-toolbar">
+            <label class="search-box">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input id="supSearch" type="search" placeholder="搜索 SUP 文件名" autocomplete="off" spellcheck="false" aria-label="搜索 SUP 文件">
+              <button class="search-clear" type="button" id="supSearchClear" aria-label="清除搜索" hidden>
+                <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+              </button>
+            </label>
+          </div>
+          <div class="sup-table" id="supTableWrap" hidden>
+            <div class="sup-list" id="supList" role="listbox" aria-label="SUP 文件列表"></div>
+          </div>
+          <div class="empty-state" id="supEmpty">
+            <div class="empty-art small" id="supEmptyArt"></div>
+            <h3 id="supEmptyTitle"></h3>
+            <p id="supEmptyDesc"></p>
+            <div class="empty-actions" id="supEmptyActions"></div>
+          </div>
+        </aside>
+
+        <section class="panel viewer-panel" aria-labelledby="viewerTitle">
+          <header class="viewer-head">
+            <div class="viewer-title-wrap">
+              <div class="viewer-title-line">
+                <h2 class="viewer-title" id="viewerTitle">选择 SUP 文件</h2>
+              </div>
+              <p class="viewer-sub" id="viewerSub">从左侧选择 .sup 文件，查看起止时间、时长与实际位图</p>
+            </div>
+            <div class="viewer-meta" id="viewerMeta"></div>
+          </header>
+          <div class="viewer-toolbar" id="viewerToolbar" hidden>
+            <span class="viewer-stats" id="viewerStats"></span>
+            <div class="viewer-jump">
+              <label class="jump-label" for="viewerJumpInput">定位行号</label>
+              <input id="viewerJumpInput" class="input jump-input" type="number" min="1" step="1" inputmode="numeric" placeholder="行号" autocomplete="off" aria-label="跳转到行号">
+              <button class="btn btn-ghost btn-sm" type="button" id="viewerJumpButton">跳转</button>
+            </div>
+          </div>
+          <div class="viewer-body" id="viewerBody"></div>
+          <footer class="viewer-foot" id="viewerFoot" hidden>
+            <div class="pager">
+              <button class="btn btn-ghost btn-sm" type="button" id="viewerFirstButton">首页</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="viewerPrevButton">上一页</button>
+              <span class="pager-info" id="viewerPageInfo">第 1 / 1 页</span>
+              <button class="btn btn-ghost btn-sm" type="button" id="viewerNextButton">下一页</button>
+              <button class="btn btn-ghost btn-sm" type="button" id="viewerLastButton">末页</button>
+            </div>
+            <span class="viewer-page-hint" id="viewerPageHint">每页 20 条</span>
+          </footer>
+        </section>
+      </div>
+    </section>
+
+    <section class="view" id="view-mux" aria-label="MKV 封装" hidden>
+      <div class="mux-layout">
+        <section class="panel mux-setup-panel" aria-labelledby="muxSetupTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="muxSetupTitle">封装设置</h2>
+            </div>
+          </header>
+          <div class="mux-setup-scroll">
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="muxVideoDir">MKV 视频目录 <span class="tag tag-req">必填</span></label>
+              </div>
+              <div class="path-row">
+                <input id="muxVideoDir" class="input mono" type="text" placeholder="/vol1/1000/Media/电影" autocomplete="off" spellcheck="false">
+                <button class="btn btn-ghost" type="button" id="muxVideoPickButton">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg><span>选择</span>
+                </button>
+              </div>
+            </div>
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="muxSupDir">SUP 字幕目录 <span class="tag tag-req">必填</span></label>
+              </div>
+              <div class="path-row">
+                <input id="muxSupDir" class="input mono" type="text" placeholder="/vol1/1000/Media/输出" autocomplete="off" spellcheck="false">
+                <button class="btn btn-ghost" type="button" id="muxSupPickButton">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg><span>选择</span>
+                </button>
+              </div>
+            </div>
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="muxLanguage">字幕轨语言 <span class="tag tag-opt">默认非强制</span></label>
+              </div>
+              <select id="muxLanguage" class="select" aria-label="新增字幕轨语言">
+                <option value="zh-Hans">简体中文（zh-Hans）</option>
+                <option value="zh-Hant">繁體中文（zh-Hant）</option>
+                <option value="zh">中文（zh）</option>
+                <option value="yue">粤语（yue）</option>
+                <option value="en">英语（en）</option>
+                <option value="ja">日语（ja）</option>
+                <option value="ko">韩语（ko）</option>
+                <option value="fr">法语（fr）</option>
+                <option value="de">德语（de）</option>
+                <option value="es">西班牙语（es）</option>
+                <option value="it">意大利语（it）</option>
+                <option value="ru">俄语（ru）</option>
+                <option value="pt">葡萄牙语（pt）</option>
+                <option value="th">泰语（th）</option>
+                <option value="ar">阿拉伯语（ar）</option>
+                <option value="und">未指定（und）</option>
+                <option value="__custom__">其他语言代码（BCP47）…</option>
+              </select>
+              <div class="mux-custom-lang" id="muxLanguageCustomWrap" hidden>
+                <input id="muxLanguageCustom" class="input mono" type="text" placeholder="如 nl、pt-BR" autocomplete="off" spellcheck="false" maxlength="35" aria-label="自定义 BCP47 语言代码">
+              </div>
+              <p class="field-error" id="muxLanguageError" hidden></p>
+            </div>
+            <div class="field-group" id="muxOutGroup">
+              <div class="field-label-row">
+                <label class="field-label" for="muxOutDir">输出父目录 <span class="tag tag-req" id="muxOutTag">必填</span></label>
+              </div>
+              <div class="path-row">
+                <input id="muxOutDir" class="input mono" type="text" placeholder="/vol1/1000/Media/电影" autocomplete="off" spellcheck="false">
+                <button class="btn btn-ghost" type="button" id="muxOutPickButton">
+                  <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg><span>选择</span>
+                </button>
+              </div>
+              <div class="mux-out-preview" id="muxOutPreview">
+                <svg class="icon" aria-hidden="true"><use id="muxOutPreviewIcon" href="#i-folder-plus"></use></svg>
+                <span id="muxOutPreviewLabel">将自动生成子目录：</span>
+                <span class="mux-out-final mono" id="muxOutFinal">请选择输出父目录</span>
+              </div>
+            </div>
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label">覆盖源视频</span>
+                <span class="tag tag-opt">默认不勾选</span>
+              </div>
+              <label class="check-line mux-overwrite-toggle" for="muxOverwrite">
+                <input type="checkbox" id="muxOverwrite">
+                <span class="check-ui" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+                <span>直接覆盖源视频（不创建备份）</span>
+              </label>
+              <div class="mux-overwrite-warn" id="muxOverwriteWarn" hidden role="note">
+                <svg class="icon" aria-hidden="true"><use href="#i-alert"></use></svg>
+                <span>覆盖后，原文件无法恢复。</span>
+              </div>
+            </div>
+
+            <div class="mux-scan-row">
+              <button class="btn btn-primary" type="button" id="muxScanButton">
+                <svg class="icon" id="muxScanIcon" aria-hidden="true"><use href="#i-search"></use></svg><span id="muxScanLabel">扫描配对</span>
+              </button>
+              <span class="mux-scan-status" id="muxScanStatus" aria-live="polite"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel mux-pairs-panel" aria-labelledby="muxPairsTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="muxPairsTitle">配对清单</h2>
+              <p class="panel-sub" id="muxPairsSummary">选择目录后点击扫描配对</p>
+            </div>
+            <div class="panel-actions">
+              <select id="muxFilter" class="select compact" aria-label="筛选配对结果">
+                <option value="all">全部</option>
+                <option value="exact">精确匹配</option>
+                <option value="keyword">关键词匹配</option>
+                <option value="ambiguous">待确认</option>
+                <option value="none">无匹配</option>
+              </select>
+            </div>
+          </header>
+          <div class="mux-bulk" id="muxBulkBar" hidden>
+            <label class="check-line" id="muxSelectAllWrap">
+              <input type="checkbox" id="muxSelectAll">
+              <span class="check-ui" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+              <span>全选可配对项</span>
+              <span class="select-all-count" id="muxSelectAllCount"></span>
+            </label>
+            <span class="bulk-meta" id="muxBulkMeta"></span>
+          </div>
+          <div class="mux-pair-head" id="muxPairHead" hidden aria-hidden="true">
+            <span></span><span>MKV 视频</span><span>SUP 字幕（可手动改配）</span><span>匹配</span>
+          </div>
+          <div class="mux-pairs-body" id="muxPairsBody"></div>
+          <div class="mux-submit-bar">
+            <div class="mux-submit-info">
+              <div class="mux-submit-line">
+                <span class="run-dot" id="muxDot"></span><span id="muxSubmitStatus" aria-live="polite">尚未提交</span>
+              </div>
+              <span class="mux-submit-note" id="muxSubmitNote">扫描后仅提交已勾选且配对完整的视频与 SUP。</span>
+            </div>
+            <div class="mux-submit-actions">
+              <button class="btn btn-primary" type="button" id="muxSubmitButton" disabled>
+                <svg class="icon" id="muxSubmitIcon" aria-hidden="true"><use href="#i-package"></use></svg><span id="muxSubmitLabel">批量提交封装</span>
+              </button>
+            </div>
+          </div>
+          <p class="field-error mux-submit-error" id="muxSubmitError" hidden></p>
+        </section>
+      </div>
+    </section>
+
+    <section class="view" id="view-jobs" aria-label="任务队列" hidden>
+      <div class="jobs-layout">
+        <section class="panel jobs-panel" aria-labelledby="jobsTitle">
+          <header class="panel-head">
+            <div class="panel-title">
+              <h2 id="jobsTitle">任务队列</h2>
+              <p class="panel-sub" id="jobsSummary">正在加载任务…</p>
+            </div>
+            <div class="panel-actions">
+              <button class="btn btn-ghost" type="button" id="jobsRefreshButton">
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>刷新</span>
+              </button>
+              <button class="btn btn-danger jobs-clear-btn" type="button" id="jobsClearButton" disabled title="清空已结束任务及日志">
+                <svg class="icon" id="jobsClearIcon" aria-hidden="true"><use href="#i-trash"></use></svg><span id="jobsClearLabel">清空列表</span>
+              </button>
+            </div>
+          </header>
+          <div class="filter-chips" id="jobFilters" role="tablist" aria-label="按状态筛选任务"></div>
+          <div class="job-list" id="jobList" role="listbox" aria-label="任务列表"></div>
+        </section>
+        <section class="panel detail-panel" id="detailPanel" aria-label="任务详情">
+          <div id="jobDetail" class="detail-inner"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <dialog class="dialog" id="fontDialog" aria-labelledby="fontDialogTitle">
+    <div class="dialog-card">
+      <header class="dialog-head">
+        <div class="dialog-head-text">
+          <h2 id="fontDialogTitle">字体检查与替换</h2>
+          <p class="dialog-sub" id="fontDialogContext"></p>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog="fontDialog" aria-label="关闭字体检查">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="dialog-tools">
+        <button class="btn btn-soft" type="button" id="analyzeFontsButton">
+          <svg class="icon" id="analyzeFontsIcon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>重新检查</span>
+        </button>
+        <span class="font-summary" id="fontDialogSummary">准备检查…</span>
+        <label class="check-line sm" id="missingOnlyWrap">
+          <input type="checkbox" id="missingOnly">
+          <span class="check-ui" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+          <span>仅看缺失</span>
+        </label>
+      </div>
+      <div class="dialog-alert warn" id="fontDialogWarn" hidden></div>
+      <div class="dialog-alert danger" id="fontDialogError" hidden></div>
+      <div class="font-table-wrap">
+        <div class="font-thead" aria-hidden="true">
+          <span>字体</span><span class="font-col-usage">使用位置</span><span>替换为</span>
+        </div>
+        <div class="font-tbody" id="fontTable"></div>
+      </div>
+      <p class="dialog-note">
+        <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
+        <span>替换只作用于转换副本，不会修改源 ASS 文件。未选择字体目录时，仍可检查系统字体与内置 Noto 的可用情况。</span>
+      </p>
+      <footer class="dialog-foot">
+        <button class="btn btn-ghost" type="button" id="clearFontDialogButton">清除替换</button>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost" type="button" data-close-dialog="fontDialog">取消</button>
+        <button class="btn btn-primary" type="button" id="applyFontButton">应用替换</button>
+      </footer>
+      <datalist id="fontChoices"></datalist>
+    </div>
+  </dialog>
+
+  <dialog class="dialog" id="dirDialog" aria-labelledby="dirDialogTitle">
+    <div class="dialog-card">
+      <header class="dialog-head">
+        <div class="dialog-head-text">
+          <h2 id="dirDialogTitle">选择目录</h2>
+          <p class="dialog-sub" id="dirDialogSub"></p>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog="dirDialog" aria-label="关闭目录选择">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="dir-loc">
+        <div class="dir-crumbs" id="dirCrumbs" aria-label="当前位置"></div>
+        <div class="dir-go">
+          <input id="dirPathInput" class="input mono" type="text" placeholder="输入绝对路径，例如 /vol1/1000/Media" autocomplete="off" spellcheck="false" aria-label="目录绝对路径">
+          <button class="btn btn-ghost" type="button" id="dirGoButton">前往</button>
+          <button class="btn btn-ghost" type="button" id="dirRefreshButton" title="刷新目录列表">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>刷新</span>
+          </button>
+        </div>
+      </div>
+      <div class="dialog-alert danger" id="dirAlert" hidden></div>
+      <div class="dir-list-wrap">
+        <div class="dir-list" id="dirList" role="listbox" aria-label="目录列表"></div>
+      </div>
+      <div class="dir-auth-row">
+        <button class="btn btn-soft" type="button" id="dirAuthButton">
+          <svg class="icon" id="dirAuthIcon" aria-hidden="true"><use href="#i-key"></use></svg><span id="dirAuthLabel">飞牛授权新目录</span>
+        </button>
+        <span class="dir-auth-status" id="dirAuthStatus"></span>
+      </div>
+      <footer class="dialog-foot">
+        <span class="dir-current" id="dirCurrentHint"></span>
+        <span class="spacer"></span>
+        <button class="btn btn-ghost" type="button" data-close-dialog="dirDialog">取消</button>
+        <button class="btn btn-primary" type="button" id="dirUseCurrentButton" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>选择当前目录</span>
+        </button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="dialog pv-lightbox-dialog" id="supImageDialog" aria-labelledby="supImageTitle">
+    <div class="dialog-card pv-lightbox-card">
+      <header class="dialog-head">
+        <div class="dialog-head-text">
+          <h2 id="supImageTitle">字幕位图</h2>
+          <p class="dialog-sub" id="supImageSub"></p>
+        </div>
+        <button class="icon-btn" type="button" data-close-dialog="supImageDialog" aria-label="关闭大图">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="pv-lightbox-stage" id="supImageStage"></div>
+      <footer class="dialog-foot pv-lightbox-foot">
+        <span class="pv-lightbox-meta" id="supImageMeta"></span>
+        <button class="btn btn-ghost btn-sm" type="button" id="supImagePrevButton">
+          <svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg><span>上一行</span>
+        </button>
+        <button class="btn btn-ghost btn-sm" type="button" id="supImageNextButton">
+          <span>下一行</span><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+        </button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="dialog confirm-dialog" id="confirmDialog" aria-labelledby="confirmDialogTitle">
+    <div class="dialog-card confirm-card">
+      <header class="dialog-head">
+        <div class="dialog-head-text">
+          <h2 id="confirmDialogTitle">请确认</h2>
+        </div>
+        <button class="icon-btn" type="button" id="confirmDialogClose" aria-label="关闭确认">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </header>
+      <div class="confirm-body" id="confirmDialogBody"></div>
+      <footer class="dialog-foot confirm-foot">
+        <span class="spacer"></span>
+        <button class="btn btn-ghost" type="button" id="confirmDialogCancel">取消</button>
+        <button class="btn btn-danger confirm-ok" type="button" id="confirmDialogOk">确认</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
