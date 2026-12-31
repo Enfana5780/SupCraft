@@ -73,7 +73,7 @@ if text.count(old) != 1:
 Path(sys.argv[2]).write_text(text.replace(old, "config_file = Path(os.environ['SUPCRAFT_JOB_CONFIG']) if 'SUPCRAFT_JOB_CONFIG' in os.environ else application_path.joinpath('config.ini')"))
 PY
 
-"${ROOT}/vendor/venv-linux/bin/pyinstaller" --noconfirm --clean --onedir --name super-cli \
+PYTHONPATH="${ROOT}/runtime" "${ROOT}/vendor/venv-linux/bin/pyinstaller" --noconfirm --clean --onedir --name super-cli \
     --distpath "${ROOT}/vendor/frozen" --workpath "${ROOT}/vendor/pyinstaller-work" \
     --specpath "${ROOT}/vendor" --paths "${ROOT}/runtime" --add-data "${ROOT}/vendor/supercli.py:." \
     --collect-all SUPer --collect-all SSIM_PIL --collect-all pyopencl \
