@@ -28,6 +28,8 @@ jobs:
         with:
           sparse-checkout: |
             macos
+            desktop
+            docs
             assets
             .github
             legal
@@ -46,10 +48,24 @@ jobs:
           python legal/check_materials.py
       - name: Install native build libraries
         run: brew install libass libpng libimagequant pkg-config meson ninja
+      - name: Prepare verified MKVToolNix for Apple Silicon
+        run: |
+          curl -fsSL --retry 3 https://mkvtoolnix.download/macos/releases/104.0/MKVToolNix-104.0-1-arm64.dmg -o "$RUNNER_TEMP/mkv.dmg"
+          echo "ce35092310e8f51a0cc0a1b5ba52fe2ca8fea8af4a8c0e4cf9f07bb70ecd3bd5  $RUNNER_TEMP/mkv.dmg" | shasum -a 256 -c -
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/mkv" "$RUNNER_TEMP/mkv.dmg"
+          src="$(find "$RUNNER_TEMP/mkv" -name mkvmerge -type f | head -1)"
+          qt="$(find "$RUNNER_TEMP/mkv" -name libQt6Core.6.dylib | head -1)"
+          mkdir -p macos/vendor/mkvtoolnix/libs
+          cp -L "$src" macos/vendor/mkvtoolnix/
+          cp -L "$qt" macos/vendor/mkvtoolnix/libs/
+          hdiutil detach "$RUNNER_TEMP/mkv"
+          macos/vendor/mkvtoolnix/mkvmerge --version
       - name: Build, launch and conversion-test native app
         run: python macos/build_macos.py
       - name: Capture native interface
         run: |
+          hdiutil verify macos/dist/*.dmg
+          macos/dist/stage-arm64/SupCraft.app/Contents/Resources/tools/mkvtoolnix/mkvmerge --version
           macos/dist/stage-arm64/SupCraft.app/Contents/MacOS/SupCraft --self-test-ui --screenshot macos/dist/SupCraft-arm64.png
           macos/dist/stage-arm64/SupCraft.app/Contents/MacOS/SupCraft --self-test-ui --compact --preview-ass macos/vendor/native-fixture/fixture.ass --screenshot macos/dist/SupCraft-arm64-compact.png
       - uses: actions/upload-artifact@v4
