@@ -2,7 +2,10 @@ package/app/bin
 package/app/www
 package/app/fonts
 package/app/legal
-package/app/tools
+package/app/tools/*
+!package/app/tools/render.sh
+!package/app/tools/encode.sh
+!package/app/tools/mux.sh
 dist
 vendor
 devdata
