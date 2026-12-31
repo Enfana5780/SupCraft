@@ -23,7 +23,8 @@ public sealed record ConversionOptions(
     string? TempDirectory = null,
     bool KeepWorkOnFailure = true,
     string[]? ExtraFontDirectories = null,
-    IReadOnlyDictionary<string, string>? RendererEnvironment = null);
+    IReadOnlyDictionary<string, string>? RendererEnvironment = null,
+    bool FastEffects = true);
 public sealed record Toolchain(string Renderer, string Encoder, string Quantizer)
 {
     public static Toolchain Load(string path)
@@ -168,7 +169,8 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
         try
         {
             string ass = Path.Combine(work, "input.ass"), xml = Path.Combine(work, "bdn.xml");
-            document.WriteConversionCopy(ass);
+            int guards = document.WriteConversionCopy(ass);
+            if (guards > 0) log($"淡入采样：保护 {guards} 个起点，仅修改临时副本。");
             var args = new List<string> { "-v", options.Height == 720 ? "720p" : "1080p", "-f", options.FrameRate.ToString(CultureInfo.InvariantCulture), "--floor-ms", "-t", InternalBaseName, "-l", SafeLanguage(options.Language) };
             var stagedFonts = fonts.Concat(extraFonts).Distinct(StringComparer.Ordinal).ToArray();
             if (stagedFonts.Length > 0)
@@ -194,12 +196,33 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
             var outputs = new List<string>();
             if (options.Format != OutputFormat.Bdn)
             {
-                string config = Path.Combine(work, "super.ini"), sup = Path.Combine(work, "output.sup");
-                File.WriteAllText(config, Config(tools.Quantizer, options.UseGpu));
-                var env = new Dictionary<string, string> { ["SUPCRAFT_JOB_CONFIG"] = config, ["PYTHONUNBUFFERED"] = "1" };
-                log(options.UseGpu ? "SUPer：请求 OpenCL 加速；设备不可用时由编码器回退 CPU。" : "SUPer：使用 CPU 编码。");
-                await runner.RunAsync(tools.Encoder, ["-i", xml, "-b", options.Hdr ? "2020" : "709", "-q", "3", "-t", "4", "-y", sup], work, env, log, token);
-                ValidateSup(sup, document.LastEnd);
+                string sup = Path.Combine(work, "frames.sup");
+                bool encoded = false;
+                if (options.FastEffects && !options.Hdr && !options.UseGpu && IsDense(xml, options))
+                {
+                    log("逐帧加速：SDR BT.709，保留密集特效帧，适合软件播放。");
+                    try
+                    {
+                        await EncodeFramesAsync(xml, sup, work, log, token);
+                        ValidateSup(sup, document.LastEnd);
+                        encoded = true;
+                    }
+                    catch (ConversionException ex)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        log($"[警告] 逐帧加速失败，改用 SUPer。{ex.Details}");
+                    }
+                }
+                if (!encoded)
+                {
+                    sup = Path.Combine(work, "output.sup");
+                    string config = Path.Combine(work, "super.ini");
+                    File.WriteAllText(config, Config(tools.Quantizer, options.UseGpu));
+                    var env = new Dictionary<string, string> { ["SUPCRAFT_JOB_CONFIG"] = config, ["PYTHONUNBUFFERED"] = "1" };
+                    log(options.UseGpu ? "SUPer：请求 OpenCL 加速；设备不可用时由编码器回退 CPU。" : "SUPer：使用 CPU 编码。");
+                    await runner.RunAsync(tools.Encoder, ["-i", xml, "-b", options.Hdr ? "2020" : "709", "-q", "3", "-t", "4", "-y", sup], work, env, log, token);
+                    ValidateSup(sup, document.LastEnd);
+                }
                 token.ThrowIfCancellationRequested();
                 string target = Path.Combine(options.OutputDirectory, name + ".sup"); File.Copy(sup, target, overwrite: false); outputs.Add(target);
             }
@@ -243,6 +266,53 @@ public sealed class ConversionService(Toolchain tools, IToolRunner? runner = nul
             }
             else log("失败或取消任务的临时目录已保留：" + work);
         }
+    }
+
+    async Task EncodeFramesAsync(string xml, string sup, string work, Action<string> log, CancellationToken token)
+    {
+        string exe = Environment.ProcessPath ?? throw new ConversionException("逐帧加速", "无法定位程序。");
+        var args = new List<string>();
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            args.Add(Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
+        args.AddRange([FramePgs.Command, Path.GetFullPath(tools.Quantizer), Path.GetFullPath(xml), Path.GetFullPath(sup)]);
+        var env = new Dictionary<string, string>
+        {
+            ["OMP_NUM_THREADS"] = "1", ["RAYON_NUM_THREADS"] = "1", ["TRIM_API_TOKEN"] = ""
+        };
+        await runner.RunAsync(exe, args, work, env, log, token);
+    }
+
+    // Only switch encoders for a sustained run of 24 adjacent one/two-frame cues.
+    static bool IsDense(string path, ConversionOptions options)
+    {
+        var bdn = XDocument.Load(path);
+        var format = bdn.Root?.Element("Description")?.Element("Format");
+        if ((string?)format?.Attribute("VideoFormat") != options.Height + "p" ||
+            !double.TryParse((string?)format?.Attribute("FrameRate"), NumberStyles.Float, CultureInfo.InvariantCulture, out double rate) ||
+            rate != options.FrameRate || !string.Equals((string?)format?.Attribute("DropFrame"), "False", StringComparison.OrdinalIgnoreCase)) return false;
+        var events = bdn.Root?.Element("Events")?.Elements("Event").ToArray();
+        if (events == null || events.Length is < 48 or > 30000) return false;
+        int fps = (int)Math.Round(rate);
+        long Index(XAttribute? tc)
+        {
+            var parts = tc?.Value.Split(':');
+            if (parts?.Length != 4 || !int.TryParse(parts[0], out int h) || !int.TryParse(parts[1], out int m) ||
+                !int.TryParse(parts[2], out int s) || !int.TryParse(parts[3], out int f) ||
+                h < 0 || m is < 0 or >= 60 || s is < 0 or >= 60 || f < 0 || f >= fps) return -1;
+            return ((h * 60L + m) * 60 + s) * fps + f;
+        }
+        long last = -1;
+        int run = 0;
+        bool dense = false;
+        foreach (var e in events)
+        {
+            long start = Index(e.Attribute("InTC")), end = Index(e.Attribute("OutTC"));
+            if (start < 0 || start < last || end <= start || e.Elements("Graphic").Count() != 1) return false;
+            if (start != last || end - start > 2) run = 0;
+            if (end - start <= 2 && ++run >= 24) dense = true;
+            last = end;
+        }
+        return dense;
     }
 
     public static string AssetPath(string directory, string name)

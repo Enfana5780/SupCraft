@@ -2,8 +2,8 @@
 """Static packaging checks for SupCraft fnOS builds.
 
 Usage:
-  verify_package.py stage <staging-dir> --version 0.11.1 --csproj <path>
-  verify_package.py fpk <package.fpk> --version 0.11.1
+  verify_package.py stage <staging-dir> --version 1.0.0 --csproj <path>
+  verify_package.py fpk <package.fpk> --version 1.0.0
 """
 from __future__ import annotations
 

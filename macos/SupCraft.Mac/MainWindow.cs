@@ -45,14 +45,14 @@ public sealed partial class MainWindow : Window
     readonly Button start = Appearance.NewButton("开始批量转换", "primary"), cancel = Appearance.NewButton("取消", "default");
     readonly StackPanel parameters = new() { Spacing = 12 };
     readonly StackPanel directories = new() { Spacing = 8 };
-    readonly CheckBox gpu = new() { Content = "GPU 加速（OpenCL）" };
+    readonly CheckBox gpu = new() { Content = "GPU 加速（OpenCL）" }, fastEffects = new() { Content = "密集特效逐帧加速", IsChecked = true };
     readonly TextBlock elapsed = Appearance.Text("已运行 00:00:00", 11, "Muted"), dimensions = Appearance.Text("1920 × 1080 像素", 12, "Accent");
     readonly Stopwatch stopwatch = new();
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly Grid fileActions = new() { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 8 };
     readonly object logLock = new();
     CancellationTokenSource? batch;
-    bool closeAfterBatch;
+    bool closeAfterBatch, fastEffectsPreferred = true, syncingFastEffects;
 
     public MainWindow()
     {
@@ -125,8 +125,9 @@ public sealed partial class MainWindow : Window
         var formats = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 }; formats.Children.Add(Field("输出格式", format)); var langField = Field("语言代码", language); Grid.SetColumn(langField, 1); formats.Children.Add(langField); parameters.Children.Add(formats);
         brightnessFrame.Child = BuildBrightnessEditor();
         var color = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") }; hdr.VerticalAlignment = VerticalAlignment.Center; color.Children.Add(hdr); var brightness = Field("亮度缩减 %", brightnessFrame); Grid.SetColumn(brightness, 1); color.Children.Add(brightness); parameters.Children.Add(color);
-        parameters.Children.Add(gpu); parameters.Children.Add(palette);
+        parameters.Children.Add(gpu); parameters.Children.Add(fastEffects); parameters.Children.Add(palette);
         ToolTip.SetTip(gpu, "用于 SUPer 图像相似度计算；不可用时自动回退 CPU。仅 SUP 输出可用。");
+        ToolTip.SetTip(fastEffects, "面向软件播放，文件更大；制作蓝光请关闭。取消勾选后可用 SUPer。仅输出 SUP / SUP + BDN、720p / 1080p、SDR 且未启用 GPU 时可用。");
         ToolTip.SetTip(palette, "仅 720p / 1080p 的 BDN 输出可用。SUP 的量化由 SUPer 处理。");
         var settingsScroll = new ScrollViewer { Content = parameters, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
         Grid.SetRow(settingsScroll, 1); settings.Children.Add(settingsScroll);
@@ -135,7 +136,9 @@ public sealed partial class MainWindow : Window
         status.FontSize = 11; Appearance.Bind(status, TextBlock.ForegroundProperty, "Muted"); runState.Children.Add(status); Grid.SetColumn(elapsed, 1); runState.Children.Add(elapsed); run.Children.Add(runState); run.Children.Add(progress);
         var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 }; actions.Children.Add(start); Grid.SetColumn(cancel, 1); actions.Children.Add(cancel); run.Children.Add(actions);
         Grid.SetRow(run, 2); settings.Children.Add(run); var settingsCard = Card(settings); Grid.SetColumn(settingsCard, 1); workspace.Children.Add(settingsCard);
-        resolution.SelectionChanged += (_, _) => UpdateOptions(); format.SelectionChanged += (_, _) => UpdateOptions(); hdr.IsCheckedChanged += (_, _) => { dim.IsEnabled = hdr.IsChecked == true; UpdateBrightnessStepper(); };
+        resolution.SelectionChanged += (_, _) => UpdateOptions(); format.SelectionChanged += (_, _) => UpdateOptions(); gpu.IsCheckedChanged += (_, _) => UpdateOptions();
+        hdr.IsCheckedChanged += (_, _) => { dim.IsEnabled = hdr.IsChecked == true; UpdateBrightnessStepper(); UpdateOptions(); };
+        fastEffects.IsCheckedChanged += (_, _) => { if (!syncingFastEffects && fastEffects.IsEnabled) fastEffectsPreferred = fastEffects.IsChecked == true; };
         start.Click += async (_, _) => await ConvertBatch(); cancel.Click += (_, _) => { cancel.IsEnabled = false; batch?.Cancel(); status.Text = "正在取消并清理子进程…"; };
         timer.Tick += (_, _) => UpdateElapsed();
         var logs = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
@@ -204,13 +207,15 @@ public sealed partial class MainWindow : Window
         void Require(bool value, string message) { if (!value) throw new InvalidOperationException("UI check: " + message); }
         void Click(Button button) => button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Require(string.IsNullOrEmpty(output.Text), "default source-directory output");
+        Require(fastEffects.IsEnabled && fastEffects.IsChecked == true && (ToolTip.GetTip(fastEffects) as string ?? "").Contains("SUPer") && (ToolTip.GetTip(fastEffects) as string ?? "").Contains("蓝光"), "fast effects default and hint");
         resolution.SelectedIndex = 3;
-        Require(format.SelectedIndex == 1 && !format.IsEnabled && !gpu.IsEnabled && !palette.IsEnabled, "high BDN option locks");
+        Require(format.SelectedIndex == 1 && !format.IsEnabled && !gpu.IsEnabled && !palette.IsEnabled && !fastEffects.IsEnabled && fastEffects.IsChecked != true, "high BDN option locks");
         resolution.SelectedIndex = 1;
-        Require(format.IsEnabled && palette.IsEnabled, "standard BDN option unlocks");
+        Require(format.IsEnabled && palette.IsEnabled && !fastEffects.IsEnabled && fastEffects.IsChecked != true, "standard BDN option unlocks");
         format.SelectedIndex = 0;
-        Require(gpu.IsEnabled && !palette.IsVisible, "SUP options");
+        Require(gpu.IsEnabled && !palette.IsVisible && fastEffects.IsEnabled && fastEffects.IsChecked == true, "SUP options");
         hdr.IsChecked = true; Require(dim.IsEnabled && !dim.ShowButtonSpinner && brightnessUp.IsEnabled && brightnessDown.IsEnabled, "HDR brightness enabled");
+        Require(!fastEffects.IsEnabled && fastEffects.IsChecked != true, "HDR locks fast effects");
         decimal initial = dim.Value ?? 0;
         Click(brightnessUp); Require(dim.Value == initial + 1 && dim.FormatString == "0.0", "brightness +1 step");
         Click(brightnessDown); Require(dim.Value == initial, "brightness -1 step");
@@ -220,12 +225,20 @@ public sealed partial class MainWindow : Window
         Click(brightnessUp); Require(dim.Value == 1, "brightness step up from minimum");
         dim.Value = initial;
         hdr.IsChecked = false; Require(!dim.IsEnabled && !brightnessUp.IsEnabled && !brightnessDown.IsEnabled, "HDR brightness disabled");
+        Require(fastEffects.IsEnabled && fastEffects.IsChecked == true, "SDR restores fast effects");
+        gpu.IsChecked = true; Require(gpu.IsEnabled && !fastEffects.IsEnabled && fastEffects.IsChecked != true, "GPU locks fast effects");
+        format.SelectedIndex = 2; Require(gpu.IsEnabled && !fastEffects.IsEnabled && fastEffects.IsChecked != true, "Both with GPU locks fast effects");
+        gpu.IsChecked = false; Require(format.IsEnabled && gpu.IsEnabled && fastEffects.IsEnabled && fastEffects.IsChecked == true, "Both CPU fast effects");
+        resolution.SelectedIndex = 0; Require(fastEffects.IsEnabled && fastEffects.IsChecked == true, "720p fast effects");
+        fastEffects.IsChecked = false; hdr.IsChecked = true; Require(!fastEffects.IsEnabled && fastEffects.IsChecked != true, "HDR disables unchecked fast effects");
+        hdr.IsChecked = false; Require(fastEffects.IsEnabled && fastEffects.IsChecked == false, "fast effects keeps user choice");
+        fastEffects.IsChecked = true; format.SelectedIndex = 0; resolution.SelectedIndex = 1;
         bool original = Appearance.Dark; Appearance.Apply(!original); Require(Appearance.Dark != original, "theme toggle"); Appearance.Apply(original);
         Require(start.IsEnabled && !cancel.IsEnabled, "idle controls");
         Require(githubButton.Name == "github-button" && themeButton.Name == "theme-toggle", "header tool buttons");
         Require(RepositoryUrl == "https://github.com/Enfana5780/SupCraft", "repository URL");
         Require((ToolTip.GetTip(githubButton) as string ?? "").Length > 0, "GitHub tooltip");
-        Console.WriteLine("PASS: UI source-output default, resolution/format/GPU locks, HDR brightness stepper, theme switching and header tool buttons.");
+        Console.WriteLine("PASS: UI source-output default, resolution/format/GPU/fast-effects locks, HDR brightness stepper, theme switching and header tool buttons.");
     }
     void UpdateElapsed() => elapsed.Text = "已运行 " + $"{(long)stopwatch.Elapsed.TotalHours:00}:{stopwatch.Elapsed.Minutes:00}:{stopwatch.Elapsed.Seconds:00}";
     static ComboBox Combo(string[] items, int selected, double width)
@@ -296,6 +309,13 @@ public sealed partial class MainWindow : Window
         palette.IsVisible = format.SelectedIndex == 1;
         palette.IsEnabled = !high && format.SelectedIndex == 1;
         gpu.IsEnabled = format.SelectedIndex != 1;
+        bool fastEligible = !high && (format.SelectedIndex == 0 || format.SelectedIndex == 2) && hdr.IsChecked != true && gpu.IsChecked != true;
+        fastEffects.IsEnabled = fastEligible;
+        bool fastChecked = fastEligible && fastEffectsPreferred;
+        if (fastEffects.IsChecked != fastChecked)
+        {
+            syncingFastEffects = true; fastEffects.IsChecked = fastChecked; syncingFastEffects = false;
+        }
         dimensions.Text = resolution.SelectedIndex switch { 0 => "1280 × 720 像素", 1 => "1920 × 1080 像素", 2 => "2560 × 1440 · 仅 BDN，由 1080p 缩放", _ => "3840 × 2160 · 仅 BDN，由 1080p 缩放" };
     }
     void Log(string text)
@@ -312,7 +332,7 @@ public sealed partial class MainWindow : Window
     {
         if (batch != null) return;
         if (jobs.Count == 0) { await ShowText("转换参数", "请先添加 ASS 字幕。"); return; }
-        var options = new ConversionOptions(output.Text ?? "", fontDirectory.Text, new[] { 720, 1080, 1440, 2160 }[resolution.SelectedIndex], double.Parse(fps.SelectedItem!.ToString()!, CultureInfo.InvariantCulture), (OutputFormat)format.SelectedIndex, language.Text ?? "zho", hdr.IsChecked == true, dim.Value ?? 33, palette.IsChecked == true, gpu.IsChecked == true);
+        var options = new ConversionOptions(output.Text ?? "", fontDirectory.Text, new[] { 720, 1080, 1440, 2160 }[resolution.SelectedIndex], double.Parse(fps.SelectedItem!.ToString()!, CultureInfo.InvariantCulture), (OutputFormat)format.SelectedIndex, language.Text ?? "zho", hdr.IsChecked == true, dim.Value ?? 33, palette.IsChecked == true, gpu.IsChecked == true, FastEffects: fastEffects.IsEnabled && fastEffects.IsChecked == true);
         batch = new CancellationTokenSource(); var token = batch.Token;
         start.IsEnabled = parameters.IsEnabled = directories.IsEnabled = fileActions.IsEnabled = false;
         stopwatch.Restart(); UpdateElapsed(); timer.Start(); cancel.IsEnabled = true;

@@ -1,10 +1,10 @@
-# SupCraft 0.11.1 · 飞牛 fnOS
+# SupCraft 1.0.0 · 飞牛 fnOS
 
 在 NAS 上批量把 ASS 转换成蓝光 PGS 字幕（SUP）、BDN XML 和 PNG。任务由 NAS 执行，提交后可以关闭浏览器。适用于 **x86_64、fnOS 1.2.0401 及以上**，使用飞牛统一网关，仅供受信任的管理员使用。此版为未签名的手动安装包。
 
 ## 安装和升级
 
-1. 首次安装时，在飞牛应用中心选择手动安装，选择 `supcraft_0.11.1_x86.fpk`。如果系统提示未签名，请核对来源及随包提供的 SHA-256。
+1. 首次安装时，在飞牛应用中心选择手动安装，选择 `supcraft_1.0.0_x86.fpk`。如果系统提示未签名，请核对来源及随包提供的 SHA-256。
 2. 从 0.8.0、0.9.x、0.10.0 或 0.11.0 升级时，先等任务结束，停止应用，备份应用数据目录（含数据库、WAL 和日志），再用相同应用名覆盖升级。保留原包以便回退。避免先卸载，卸载时应用数据的保留取决于系统选项。
 3. 从飞牛桌面启动 SupCraft。服务使用 `/app/supcraft/`，不需要额外开放端口。若看不到入口，先确认账号是管理员且系统版本符合要求。
 4. 已保存的目录和任务仍用原有 SQLite 格式。0.8.0 没有记录任务提交者，未完成的旧任务无法在后台验证身份，需重新选择字幕提交，或从失败记录中重试。
@@ -20,6 +20,7 @@
 - 扫描最多深入 6 层，最多返回 2,000 个 ASS，跳过隐藏子目录和符号链接。文件太多时可缩小目录范围。搜索后可只选择当前结果。
 - 按视频设置帧率。720p、1080p 支持 SUP、BDN 或两者同时输出。1440p、2160p 仅支持 BDN，由 1080p 渲染结果缩放。调色板选项用于 720p / 1080p 单独输出 BDN 的场景。
 - 字体目录可留空。可先检查所选字幕的字体，按需指定替换。替换只作用于任务副本。默认提供 Noto Sans CJK SC Regular 兜底，缺少原字体时请抽查排版和特效。GPU 默认关闭，OpenCL 不可用时使用 CPU。
+- 高级选项默认开启「密集特效逐帧加速」。在 720p 或 1080p、SDR、未启用 GPU 的 SUP 或 SUP + BDN 任务中，连续高频特效会使用并行逐帧编码。该模式面向软件播放和 MKV 封装，文件可能更大。制作蓝光光盘请关闭此选项。普通字幕和不支持的场景继续使用 SUPer，加速失败会自动回退。渲染时仅在临时 ASS 中保护淡入起点，源文件保持不变。任务参数字段为 `fastEffects`。
 - 开始转换后，在「任务队列」查看状态、输出路径和日志。取消运行中的任务会请求停止转换，重试会创建新记录。队列单并发，页面显示全部活跃任务和最近 200 条已结束任务。
 
 「清空列表」经确认后删除所有管理员共享的全部已结束记录和对应日志，包括当前页面未列出的历史。等待和运行中的任务会保留，原文件与成品不受影响。日志清理失败会显示提示。
@@ -85,7 +86,7 @@ SUPCRAFT_BUILTIN_FONTS="$PWD/fnos/assets/fonts" dotnet run --project fnos/SupCra
 
 ```bash
 FNPACK_BIN=/absolute/path/to/fnpack bash fnos/build.sh
-python3 fnos/tools/verify_package.py fpk fnos/dist/supcraft_0.11.1_x86.fpk --version 0.11.1
+python3 fnos/tools/verify_package.py fpk fnos/dist/supcraft_1.0.0_x86.fpk --version 1.0.0
 ```
 
 脚本从干净的临时目录组装。只在已自行准备好当前版本 linux-x64 自包含发布目录 `package/app/bin` 时使用 `SKIP_PUBLISH=1`。Windows 建议用 WSL 的 Linux 文件系统保留软链接。
@@ -102,4 +103,4 @@ python3 fnos/tools/verify_package.py fpk fnos/dist/supcraft_0.11.1_x86.fpk --ver
 node fnos/tests/pgs-test.cjs fnos/web/pgs-worker.js fnos/dist/样例/output.sup fnos/dist/样例/hd/output.sup 'fnos/dist/样例/预览与封装/[北港] S01E01「启程」.sup'
 ```
 
-`supcraft-fnos-0.11.1-source.tar.gz` 是飞牛开发源码快照，包含 fnos、Core、Checks、许可和已有的上游归档，解压后从 fnos/README.md 开始。快照不含工作区历史、个人数据、样例目录、安装包、已编译的原生程序及其他桌面平台的完整工程。单独使用时需按构建说明准备原生程序。源码快照没有覆盖所有间接依赖的完整对应源码。
+`supcraft-fnos-1.0.0-source.tar.gz` 是飞牛开发源码快照，包含 fnos、Core、Checks、许可和已有的上游归档，解压后从 fnos/README.md 开始。快照不含工作区历史、个人数据、样例目录、安装包、已编译的原生程序及其他桌面平台的完整工程。单独使用时需按构建说明准备原生程序。源码快照没有覆盖所有间接依赖的完整对应源码。

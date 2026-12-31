@@ -90,6 +90,11 @@ def build(output):
     run("dotnet", "publish", ROOT / "SupCraft.Mac/SupCraft.Mac.csproj", "-c", "Release", "-r", "osx-" + arch, "--self-contained", "true", "-p:UseAppHost=true", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=false", "-p:DebugType=embedded", "-o", contents / "MacOS")
     shutil.copy2(builddir / "ass2bdnxml", tools / "ass2bdnxml")
     shutil.copytree(stage / "frozen/super-cli", tools / "super", symlinks=True)
+    # Include the same arm64 muxer as the desktop distribution when supplied.
+    mux = ROOT / "vendor/mkvtoolnix"
+    if mux.is_dir():
+        shutil.copytree(mux, tools / "mkvtoolnix")
+        run(tools / "mkvtoolnix/mkvmerge", "--version")
     quant_prefix = Path(subprocess.check_output(["brew", "--prefix", "libimagequant"], text=True).strip())
     quant_source = (quant_prefix / "lib/libimagequant.dylib").resolve()
     lib = tools / "lib"; lib.mkdir()
@@ -125,6 +130,12 @@ def build(output):
         shutil.copy2(file, adapted / file.name)
     (resources / "python-packages.txt").write_text(subprocess.check_output([str(python), "-m", "pip", "freeze"], text=True))
     collect_legal(resources, python, copied.keys())
+    legal = resources / "legal"
+    for name in ("THIRD-PARTY-NOTICES.md", "docs/DESKTOP.md"):
+        shutil.copy2(PROJECT / name, legal)
+    manifest = legal / "SHA256SUMS.txt"
+    manifest.write_text("".join(hashlib.sha256(f.read_bytes()).hexdigest() + "  " + f.relative_to(legal).as_posix() + "\n"
+                                for f in sorted(legal.rglob("*")) if f.is_file() and f != manifest))
     audit(app)
     for binary in app.rglob("*"):
         if binary != contents / "MacOS/SupCraft" and not binary.is_symlink() and macho(binary):

@@ -21,6 +21,7 @@ public sealed record JobOptions
     public decimal DimPercent { get; init; } = 33;
     public bool PalettePng { get; init; } = true;
     public bool UseGpu { get; init; }
+    public bool FastEffects { get; init; } = true;
     public bool UseBuiltinFallback { get; init; } = true;
 
     [JsonIgnore]

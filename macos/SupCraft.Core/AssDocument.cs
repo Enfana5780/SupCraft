@@ -81,12 +81,14 @@ public sealed class AssDocument
     }
 
     // Always write UTF-8 for libass; source bytes are never modified.
-    public void WriteConversionCopy(string path, bool removeTailFade = false)
+    public int WriteConversionCopy(string path, bool removeTailFade = false)
     {
         string section = "";
         string[]? format = null;
         var skip = SkippedLines.ToHashSet();
         var output = new List<string>();
+        var guarded = new HashSet<long>();
+        static string Stamp(long cs) => FormattableString.Invariant($"{cs / 360000}:{cs / 6000 % 60:00}:{cs / 100 % 60:00}.{cs % 100:00}");
         for (int i = 0; i < lines.Length; i++)
         {
             if (skip.Contains(i + 1)) continue;
@@ -95,19 +97,38 @@ public sealed class AssDocument
             if (section.Equals("[Events]", StringComparison.OrdinalIgnoreCase))
             {
                 if (trimmed.StartsWith("Format:", StringComparison.OrdinalIgnoreCase)) format = trimmed[7..].Split(',').Select(s => s.Trim()).ToArray();
-                else if (removeTailFade && format != null && trimmed.StartsWith("Dialogue:", StringComparison.OrdinalIgnoreCase))
+                else if (format != null && trimmed.StartsWith("Dialogue:", StringComparison.OrdinalIgnoreCase))
                 {
                     var values = trimmed[9..].Trim().Split(',', format.Length);
                     int end = Index(format, "End"), content = Index(format, "Text");
-                    if (values.Length == format.Length && end >= 0 && content >= 0 && Math.Abs(Time(values[end], i) - LastEnd) < 0.01)
+                    if (removeTailFade && values.Length == format.Length && end >= 0 && content >= 0 && Math.Abs(Time(values[end], i) - LastEnd) < 0.01)
                     {
                         values[content] = Regex.Replace(values[content], @"\\fad\(\s*\d+\s*,\s*\d+\s*\)", "", RegexOptions.IgnoreCase);
                         line = "Dialogue: " + string.Join(',', values);
+                    }
+                    // ass2bdnxml can skip a whole fade if its first sample is transparent.
+                    // A short invisible cue schedules another sample without changing the visible event.
+                    int start = Index(format, "Start");
+                    if (start >= 0 && end >= 0 && content == format.Length - 1 && values.Length == format.Length &&
+                        Regex.IsMatch(values[content], @"\{[^}]*\\fad\(\s*[1-9]\d*\s*,", RegexOptions.IgnoreCase))
+                    {
+                        long cs = (long)Math.Round(Time(values[start], i) * 100);
+                        if (Time(values[end], i) * 100 >= cs + 10 && guarded.Add(cs))
+                        {
+                            output.Add(line);
+                            values[start] = Stamp(cs + 1);
+                            values[end] = Stamp(cs + 5);
+                            values[content] = @"{\an7\pos(1,1)\alpha&HFF&}.";
+                            int effect = Index(format, "Effect");
+                            if (effect >= 0) values[effect] = "";
+                            line = "Dialogue: " + string.Join(',', values);
+                        }
                     }
                 }
             }
             output.Add(line);
         }
         File.WriteAllText(path, string.Join('\n', output), new UTF8Encoding(false));
+        return guarded.Count;
     }
 }

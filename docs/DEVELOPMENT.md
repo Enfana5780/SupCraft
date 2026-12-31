@@ -15,7 +15,7 @@ python legal/check_materials.py
 
 构建使用系统 .NET Framework 的 x86 C# 编译器，输出 `app/SupCraft.exe`，从 `third_party/` 复制转换组件到 `app/tools/`。AviSynth 路线需要 32 位 AviSynth+；SUPer 需要 64 位 Windows。
 
-`VERSION` 使用三段版本号，当前为 `0.8.0`；Windows 文件 / 程序集版本为 `0.8.0.0`，窗口标题省略为 `v0.8`。补丁号非零时显示三段版本。
+`VERSION` 使用三段版本号，当前为 `1.0.0`；Windows 文件 / 程序集版本为 `1.0.0.0`，窗口标题省略为 `v1.0`。补丁号非零时显示三段版本。
 
 打包脚本在仓库父目录生成运行 ZIP、完整源码 ZIP 和 SHA256 清单。运行包不带日志、用户字幕或测试输出；源码包包含 `docs/`、`legal/` 和构建所需依赖，排除 Git 元数据、`qa/`、`bin/`、`obj/`、Mac vendor/dist。
 

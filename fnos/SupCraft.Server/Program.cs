@@ -3,6 +3,12 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
 using SupCraft.Server;
 
+if (args is [SupCraft.Core.FramePgs.Command, ..])
+{
+    Environment.ExitCode = SupCraft.Core.FramePgs.RunWorker(args);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 var paths = new AppPaths();
 bool useSocket = Environment.GetEnvironmentVariable("TRIM_APPDEST") is not null

@@ -13,6 +13,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is [FramePgs.Command, ..]) return FramePgs.RunWorker(args);
         if (args.Length > 0 && args[0] == "--convert") return Convert(args).GetAwaiter().GetResult();
         Build().StartWithClassicDesktopLifetime(args); return 0;
     }
@@ -25,7 +26,7 @@ internal static class Program
             string input = Value("--input"), output = Value("--output");
             if (input.Length == 0) throw new ArgumentException("--convert requires --input.");
             string format = Value("--format", "sup");
-            var options = new ConversionOptions(output, Value("--fonts"), int.Parse(Value("--height", "1080")), double.Parse(Value("--fps", "23.976"), System.Globalization.CultureInfo.InvariantCulture), format switch { "bdn" => OutputFormat.Bdn, "both" => OutputFormat.Both, "sup" => OutputFormat.Sup, _ => throw new ArgumentException("Invalid --format") }, Hdr: args.Contains("--hdr"), UseGpu: args.Contains("--gpu"));
+            var options = new ConversionOptions(output, Value("--fonts"), int.Parse(Value("--height", "1080")), double.Parse(Value("--fps", "23.976"), System.Globalization.CultureInfo.InvariantCulture), format switch { "bdn" => OutputFormat.Bdn, "both" => OutputFormat.Both, "sup" => OutputFormat.Sup, _ => throw new ArgumentException("Invalid --format") }, Hdr: args.Contains("--hdr"), UseGpu: args.Contains("--gpu"), FastEffects: !args.Contains("--no-fast-effects"));
             using var cts = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
             var service = new ConversionService(Toolchain.Load(Value("--toolchain", Toolchain.BundledManifest)));

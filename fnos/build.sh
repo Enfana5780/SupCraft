@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(cd "${ROOT}/.." && pwd)"
 PKG="${ROOT}/package"
 DIST="${ROOT}/dist"
-VERSION="0.11.1"
+VERSION="1.0.0"
 
 die() {
     printf 'error: %s\n' "$*" >&2

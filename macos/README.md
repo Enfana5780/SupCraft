@@ -1,12 +1,14 @@
 # SupCraft for macOS
 
-macOS 版 v0.9.2 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶部提供转换工作台、SUP 预览和 MKV 封装。转换沿用 libass / ass2bdnxml 和 SUPer。见[新版用法与本地打包步骤](../docs/DESKTOP.md)。
+macOS 版 v1.0.0 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶部提供转换工作台、SUP 预览和 MKV 封装。使用 libass / ass2bdnxml 渲染，按字幕内容选择逐帧编码或 SUPer。见[新版用法与本地打包步骤](../docs/DESKTOP.md)。
 
 应用保留 macOS 原生标题栏及浅色、深色主题。工作台左侧显示任务和目录，右侧设置转换参数，底部显示日志。
 
 新增字体管理：按字体汇总文件，可查看完整路径、样式和原始行号；支持多选设置替换、自动备份后保存、重新检查、导出报告和收集字体。
 
 ## 使用
+
+默认开启「密集特效逐帧加速」。在 720p 或 1080p、SDR、未启用 GPU 的 SUP 或 SUP + BDN 任务中，连续高频特效会使用并行逐帧编码。该模式面向软件播放和 MKV 封装，文件可能更大。制作蓝光光盘请关闭此选项。普通字幕和不支持的场景继续使用 SUPer，加速失败会自动回退。渲染时仅在临时 ASS 中保护淡入起点，源文件保持不变。命令行可加 `--no-fast-effects` 关闭加速。
 
 打开 DMG，将 `SupCraft.app` 拖入“应用程序”，或直接解压 ZIP。程序包内包含 .NET 运行时、ASS 渲染器、Python 编码器与原生依赖，使用时无需安装 Homebrew、Python 或 AviSynth。
 

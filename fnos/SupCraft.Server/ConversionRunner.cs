@@ -42,6 +42,11 @@ public sealed class ConversionRunner
             try
             {
                 if (line.StartsWith("开始：", StringComparison.Ordinal)) Report(25);
+                else if (line.StartsWith("逐帧加速：", StringComparison.Ordinal)) Report(65);
+                else if (line.StartsWith("PGS ", StringComparison.Ordinal) && line[4..].Split('/') is [var current, var count]
+                    && int.TryParse(current, out int done) && int.TryParse(count, out int total)
+                    && done >= 0 && done <= total && total > 0)
+                    Report(65 + (int)(20L * done / total));
                 else if (line.StartsWith("SUPer：", StringComparison.Ordinal)) Report(65);
                 else if (line.StartsWith("完成：", StringComparison.Ordinal)) Report(88);
             }
@@ -122,7 +127,8 @@ public sealed class ConversionRunner
                 TempDirectory: workRoot,
                 KeepWorkOnFailure: false,
                 ExtraFontDirectories: extraFonts,
-                RendererEnvironment: rendererEnvironment.Count > 0 ? rendererEnvironment : null);
+                RendererEnvironment: rendererEnvironment.Count > 0 ? rendererEnvironment : null,
+                FastEffects: jobOptions.FastEffects);
             var tools = Toolchain.Load(paths.ToolchainPath);
             var service = new ConversionService(tools);
             Report(15);

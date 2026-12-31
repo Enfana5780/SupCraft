@@ -10,7 +10,7 @@ $package = Join-Path $root "package"
 $app = Join-Path $package "app"
 $tools = Join-Path $app "tools"
 $dist = Join-Path $root "dist"
-$expectedVersion = "0.11.1"
+$expectedVersion = "1.0.0"
 $isWindowsHost = ($env:OS -eq "Windows_NT")
 $wslHint = "请优先在 WSL/Linux 中构建与打包：bash tools/build-native-user.sh && ./build.sh（或使用 Debian 12 Docker 构建工具链）。"
 

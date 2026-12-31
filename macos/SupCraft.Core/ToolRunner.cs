@@ -18,7 +18,14 @@ public sealed class ToolRunner : IToolRunner
         if (environment != null) foreach (var pair in environment) info.Environment[pair.Key] = pair.Value;
         using var process = new Process { StartInfo = info };
         var tail = new Queue<string>();
-        void Capture(string line) { log(line); lock (tail) { tail.Enqueue(line); while (tail.Count > 80) tail.Dequeue(); } }
+        int discarded = 0;
+        void Capture(string line)
+        {
+            if (line.Contains("Discarded event at", StringComparison.Ordinal)) Interlocked.Increment(ref discarded);
+            log(line);
+            lock (tail) { tail.Enqueue(line); while (tail.Count > 80) tail.Dequeue(); }
+        }
+        var timer = Stopwatch.StartNew();
         try
         {
             if (!process.Start()) throw new ConversionException("启动", "无法启动转换组件。", executable);
@@ -29,6 +36,9 @@ public sealed class ToolRunner : IToolRunner
             await process.WaitForExitAsync(CancellationToken.None);
             await Task.WhenAll(output, error);
             token.ThrowIfCancellationRequested();
+            string tool = arguments.Contains(FramePgs.Command) ? "FramePgs" : Path.GetFileName(executable);
+            log($"{tool} 耗时 {timer.Elapsed.TotalSeconds:F2} 秒，退出码 {process.ExitCode}。");
+            if (discarded > 0) log($"[警告] SUPer 舍弃了 {discarded} 个画面事件，部分动态特效可能不够流畅。");
             if (process.ExitCode != 0) throw new ConversionException("转换核心", $"{Path.GetFileName(executable)} 退出码 {process.ExitCode}。", string.Join('\n', tail));
         }
         catch (System.ComponentModel.Win32Exception ex) { throw new ConversionException("启动", "无法运行转换组件，请重新解压完整应用包。", ex.Message); }

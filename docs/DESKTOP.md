@@ -1,4 +1,4 @@
-# SupCraft macOS 0.9.2
+# SupCraft macOS 1.0.0
 
 适用于 macOS 15 及以上的 Apple Silicon Mac。构建版本取自 `macos/VERSION`。
 

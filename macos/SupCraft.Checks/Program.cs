@@ -13,6 +13,7 @@ static class Program
     const string Script = "[Script Info]\n[V4+ Styles]\nFormat: Name, Fontname\nStyle: Default,Arial\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.00,0:00:00.00,Default,  \nDialogue: 0,0:00:00.50,0:00:03.20,Default,{\\fad(50,50)}字幕 WMWM\n";
     static async Task<int> Main(string[] args)
     {
+        if (args is [FramePgs.Command, ..]) return FramePgs.RunWorker(args);
         if (args.Length > 0 && args[0] == "--child-wait") { File.WriteAllText(args[1], Environment.ProcessId.ToString()); await Task.Delay(Timeout.Infinite); return 0; }
         if (args.Length > 0 && args[0] == "--child-echo") { File.WriteAllText(args[1], args[2] + "\n" + Environment.GetEnvironmentVariable("SUPCRAFT_TEST_VALUE")); return 0; }
         string root = Path.Combine(Path.GetTempPath(), "SupCraft-checks-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
@@ -33,7 +34,10 @@ static class Program
         {
             File.WriteAllText(source, Script, encoding); byte[] original = File.ReadAllBytes(source); var doc = AssDocument.Read(source);
             Require(doc.EventCount == 1 && doc.SkippedLines.Count == 1 && doc.LastEnd == 3.2, "Empty-row preflight/tail regression");
-            doc.WriteConversionCopy(clean); Require(File.ReadAllText(clean).Contains("字幕") && !File.ReadAllText(clean).Contains("0:00:00.00"), "Working copy encoding/empty row");
+            Require(doc.WriteConversionCopy(clean) == 1, "Expected one fade guard");
+            Require(File.ReadAllText(clean).Contains(@"0:00:00.51,0:00:00.55,Default,{\an7\pos(1,1)\alpha&HFF&}.") &&
+                File.ReadAllText(clean).Contains(@"{\fad(50,50)}字幕 WMWM"), "Guard timing and original fade");
+            Require(File.ReadAllText(clean).Contains("字幕") && !File.ReadAllText(clean).Contains("0:00:00.00"), "Working copy encoding/empty row");
             doc.WriteConversionCopy(clean, true); Require(!File.ReadAllText(clean).Contains("\\fad"), "Tail fade retry");
             Require(File.ReadAllBytes(source).SequenceEqual(original), "Source bytes changed");
         }
@@ -131,6 +135,7 @@ static class Program
         Require(ConversionService.ResolveOutputDirectory(source, "  ") == root, "Whitespace means source directory");
         await service.ConvertAsync(source, options with { OutputDirectory = Path.Combine(root, "cpu"), UseGpu = false }, new HashSet<string>(), Console.WriteLine, CancellationToken.None);
         Require(!runner.ConfiguredGpu, "CPU selection must reach encoder configuration");
+        await CheckEncodingRoutes(root, source, tools);
         await ProcessChecks(root);
     }
     static void FontEditingChecks(string root)
@@ -213,9 +218,31 @@ static class Program
         Require(!FontCatalog.Create(null).Available("SupCraftMacFixture"), "Font was permanently registered");
         Console.WriteLine("PASS: actual libass font-directory render, palette PNG, 2160p BDN and no font installation.");
     }
+    static async Task CheckEncodingRoutes(string root, string source, Toolchain tools)
+    {
+        var normal = new ConversionOptions(Path.Combine(root, "routes"), null);
+        async Task Check(ConversionOptions options, bool expectFast, bool expectSuper, bool fail = false, bool gaps = false)
+        {
+            var runner = new FakeRunner { Animated = true, FailWorker = fail, Gaps = gaps };
+            var outputs = await new ConversionService(tools, runner).ConvertAsync(source, options, [], _ => { }, CancellationToken.None);
+            Require(runner.Fast == expectFast && runner.Super == expectSuper, "Unexpected encoder route " + options);
+            Require(outputs.Count == (options.Format == OutputFormat.Both ? 2 : 1), "Missing route outputs");
+        }
+        await Check(normal, true, false);
+        await Check(normal with { Format = OutputFormat.Both, Height = 720 }, true, false);
+        await Check(normal with { FastEffects = false }, false, true);
+        await Check(normal with { Hdr = true }, false, true);
+        await Check(normal with { UseGpu = true }, false, true);
+        await Check(normal with { Format = OutputFormat.Bdn }, false, false);
+        await Check(normal, true, true, fail: true);
+        await Check(normal, false, true, gaps: true);
+        Console.WriteLine("PASS: dense effects, SDR, HDR, GPU, BDN, gaps, opt-out and SUPer fallback.");
+    }
+
     sealed class FakeRunner : IToolRunner
     {
         public int Renders; public bool ConfiguredGpu;
+        public bool Animated, FailWorker, Gaps, Fast, Super;
         public readonly List<string> RendererArguments = new List<string>(), EncoderArguments = new List<string>();
         public Task RunAsync(string executable, IReadOnlyList<string> arguments, string work, IReadOnlyDictionary<string, string>? environment, Action<string> log, CancellationToken token)
         {
@@ -223,13 +250,35 @@ static class Program
             if (environment == null)
             {
                 Renders++; RendererArguments.AddRange(arguments); string image = Path.Combine(work, "image.png"); using var bitmap = new SKBitmap(40, 20); bitmap.Erase(SKColors.White); using var encoded = SKImage.FromBitmap(bitmap).Encode(SKEncodedImageFormat.Png, 100); File.WriteAllBytes(image, encoded.ToArray());
+                if (Animated)
+                {
+                    string Tc(int i) => FormattableString.Invariant($"00:00:{i / 24:00}:{i % 24:00}");
+                    var format = new XElement("Format", new XAttribute("VideoFormat", arguments[1]),
+                        new XAttribute("FrameRate", "23.976"), new XAttribute("DropFrame", "False"));
+                    var events = Enumerable.Range(0, 48).Select(i => new XElement("Event",
+                        new XAttribute("InTC", Tc(i * 2)), new XAttribute("OutTC", Tc(i * 2 + (Gaps ? 1 : 2))),
+                        new XElement("Graphic", "image.png")));
+                    new XDocument(new XElement("BDN", new XElement("Description", format),
+                        new XElement("Events", events))).Save(Path.Combine(work, "bdn.xml"));
+                    return Task.CompletedTask;
+                }
                 string tail = Renders == 1 ? "00:00:00:12" : "00:00:03:05";
                 new XDocument(new XElement("BDN", new XElement("Description", new XElement("Format", new XAttribute("VideoFormat", "1080p"))), new XElement("Events", new XElement("Event", new XAttribute("OutTC", tail), new XElement("Graphic", new XAttribute("Width", 40), new XAttribute("Height", 20), new XAttribute("X", 10), new XAttribute("Y", 10), "image.png"))))).Save(Path.Combine(work, "bdn.xml"));
             }
             else
             {
                 EncoderArguments.AddRange(arguments);
-                string config = File.ReadAllText(environment["SUPCRAFT_JOB_CONFIG"]); ConfiguredGpu = config.Contains("use_gpu=1");
+                if (arguments.Contains(FramePgs.Command))
+                {
+                    Fast = true;
+                    if (FailWorker) throw new ConversionException("test", "forced worker failure");
+                }
+                else
+                {
+                    Super = true;
+                    string config = File.ReadAllText(environment["SUPCRAFT_JOB_CONFIG"]);
+                    ConfiguredGpu = config.Contains("use_gpu=1");
+                }
                 byte[] data = new byte[13]; data[0] = (byte)'P'; data[1] = (byte)'G'; BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(2, 4), 4 * 90000); File.WriteAllBytes(arguments[^1], data);
             }
             return Task.CompletedTask;

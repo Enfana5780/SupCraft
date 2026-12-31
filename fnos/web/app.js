@@ -768,7 +768,7 @@ async function refreshStatusFromPopover() {
 /* ── Preferences ─────────────────────────────────────────── */
 
 function defaultPrefs() {
-  return { format: 'sup', resolution: 1080, frameRate: 23.976, language: 'zho', hdr: false, dimPercent: 33, palettePng: true, useGpu: false, useBuiltinFallback: true, advancedOpen: false, jobFilter: 'all' };
+  return { format: 'sup', resolution: 1080, frameRate: 23.976, language: 'zho', hdr: false, dimPercent: 33, palettePng: true, useGpu: false, fastEffects: true, useBuiltinFallback: true, advancedOpen: false, jobFilter: 'all' };
 }
 function loadPrefs() {
   const base = defaultPrefs();
@@ -784,6 +784,7 @@ function loadPrefs() {
       dimPercent: Number.isFinite(Number(raw.dimPercent)) ? Math.min(100, Math.max(0, Math.round(Number(raw.dimPercent)))) : base.dimPercent,
       palettePng: raw.palettePng !== false,
       useGpu: raw.useGpu === true,
+      fastEffects: raw.fastEffects !== false,
       useBuiltinFallback: raw.useBuiltinFallback !== false,
       advancedOpen: raw.advancedOpen === true,
       jobFilter: JOB_FILTERS.some((f) => f.id === raw.jobFilter) ? raw.jobFilter : base.jobFilter
@@ -831,6 +832,11 @@ function updateOptionConstraints() {
   $('gpuRow').classList.toggle('disabled', !gpuUsable);
   $('gpuDesc').textContent = gpuUsable ? 'OpenCL 编码，不可用时自动回退 CPU' : 'BDN 输出不使用 GPU 编码';
 
+  const fastEffectsUsable = (p.format === 'sup' || p.format === 'both') && p.resolution <= 1080 && !p.hdr && !p.useGpu;
+  $('fastEffects').checked = fastEffectsUsable && !!p.fastEffects;
+  $('fastEffects').disabled = !fastEffectsUsable;
+  $('fastEffectsRow').classList.toggle('disabled', !fastEffectsUsable);
+
   const dimUsable = !!p.hdr;
   $('dimPercent').disabled = !dimUsable;
   $('dimRow').classList.toggle('disabled', !dimUsable);
@@ -840,6 +846,7 @@ function updateOptionConstraints() {
   if (p.hdr) parts.push(`HDR · 缩减 ${p.dimPercent}%`);
   if (!p.palettePng && paletteUsable) parts.push('关闭调色板 PNG');
   if (p.useGpu && gpuUsable) parts.push('GPU 加速');
+  if (!p.fastEffects && fastEffectsUsable) parts.push('关闭逐帧加速');
   if (!p.useBuiltinFallback) parts.push('不使用内置兜底');
   $('advancedSummary').textContent = parts.length ? parts.join(' · ') : '默认参数';
 }
@@ -1721,6 +1728,7 @@ async function start() {
     dimPercent: p.dimPercent,
     palettePng: !!p.palettePng,
     useGpu: !!p.useGpu,
+    fastEffects: !!p.fastEffects,
     useBuiltinFallback: !!p.useBuiltinFallback
   };
 
@@ -1948,6 +1956,7 @@ function normalizeJobOptions(raw) {
     dimPercent: Number.isFinite(Number(o.dimPercent)) ? Number(o.dimPercent) : 33,
     palettePng: o.palettePng !== false,
     useGpu: o.useGpu === true,
+    fastEffects: o.fastEffects !== false,
     useBuiltinFallback: o.useBuiltinFallback !== false
   };
 }
@@ -2224,6 +2233,7 @@ function renderDetail(force = false) {
   else extraOptionParts.push('SDR / BT.709');
   if (opts.format === 'bdn' && opts.height <= 1080) extraOptionParts.push(`调色板 PNG ${opts.palettePng ? '开' : '关'}`);
   if (opts.format !== 'bdn') extraOptionParts.push(`GPU 加速 ${opts.useGpu ? '开' : '关'}`);
+  if ((opts.format === 'sup' || opts.format === 'both') && opts.height <= 1080 && !opts.hdr && !opts.useGpu) extraOptionParts.push(`密集特效逐帧加速 ${opts.fastEffects ? '开' : '关'}`);
   extraOptionParts.push(`内置字体兜底 ${opts.useBuiltinFallback ? '开' : '关'}`);
 
   const fontDirHtml = job.fontDirectory
@@ -5237,6 +5247,11 @@ function bindEvents() {
   });
   $('useGpu').addEventListener('change', (event) => {
     state.prefs.useGpu = event.target.checked === true;
+    savePrefs();
+    updateOptionConstraints();
+  });
+  $('fastEffects').addEventListener('change', (event) => {
+    state.prefs.fastEffects = event.target.checked === true;
     savePrefs();
     updateOptionConstraints();
   });
