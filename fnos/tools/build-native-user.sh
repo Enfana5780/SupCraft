@@ -168,7 +168,13 @@ copy_library() {
 collect() {
     local binary="$1" skip_bundled="${2:-0}" deps lib
     [ -f "${binary}" ] || return 0
-    deps="$(ldd "${binary}" 2>&1)" || {
+    # PyInstaller adds _internal to the child loader path at runtime.
+    # Use the same search path when inspecting bundled OpenCV/FFmpeg libs.
+    local search="${LD_LIBRARY_PATH:-}"
+    if [[ "$binary" == "${OUT}/super/"* ]]; then
+        search="${OUT}/super/_internal${search:+:$search}"
+    fi
+    deps="$(LD_LIBRARY_PATH="$search" ldd "${binary}" 2>&1)" || {
         echo "error: ldd failed for ${binary}: ${deps}" >&2
         return 1
     }
