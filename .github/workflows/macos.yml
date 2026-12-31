@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: true
+  group: macos-dmg-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -26,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           sparse-checkout: |
             macos
             desktop
@@ -62,10 +63,30 @@ jobs:
           macos/vendor/mkvtoolnix/mkvmerge --version
       - name: Build, launch and conversion-test native app
         run: python macos/build_macos.py
+      - name: Verify the mounted DMG and encode a dense animation
+        run: |
+          set -euo pipefail
+          hdiutil verify macos/dist/*.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/volume" macos/dist/*.dmg
+          app="$RUNNER_TEMP/volume/SupCraft.app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat macos/VERSION)"
+          "$app/Contents/Resources/tools/mkvtoolnix/mkvmerge" --version
+          python - <<'PY'
+          from pathlib import Path
+          root = Path("macos/vendor/native-fixture")
+          header = (root / "fixture.ass").read_text().split("Dialogue:")[0]
+          def stamp(i):
+              return f'0:00:{i // 25:02d}.{4*(i%25):02d}'
+          events = [f"Dialogue: 0,{stamp(i)},{stamp(i+1)},Default,,0,0,0,,Test {i}" for i in range(25,85)]
+          (root / "dense.ass").write_text(header+"\n".join(events)+"\n")
+          PY
+          "$app/Contents/MacOS/SupCraft" --convert --input "$PWD/macos/vendor/native-fixture/dense.ass" --fonts "$PWD/macos/vendor/native-fixture/字体目录 测试" --output "$RUNNER_TEMP/result" --height 720 --fps 25 --format sup | tee "$RUNNER_TEMP/dense.log"
+          grep -F 'FramePgs' "$RUNNER_TEMP/dense.log" | grep -F '退出码 0'
+          test "$(head -c 2 "$RUNNER_TEMP/result/dense.sup")" = PG
+          hdiutil detach "$RUNNER_TEMP/volume"
       - name: Capture native interface
         run: |
-          hdiutil verify macos/dist/*.dmg
-          macos/dist/stage-arm64/SupCraft.app/Contents/Resources/tools/mkvtoolnix/mkvmerge --version
           macos/dist/stage-arm64/SupCraft.app/Contents/MacOS/SupCraft --self-test-ui --screenshot macos/dist/SupCraft-arm64.png
           macos/dist/stage-arm64/SupCraft.app/Contents/MacOS/SupCraft --self-test-ui --compact --preview-ass macos/vendor/native-fixture/fixture.ass --screenshot macos/dist/SupCraft-arm64-compact.png
       - uses: actions/upload-artifact@v4
