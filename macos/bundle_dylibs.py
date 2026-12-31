@@ -25,9 +25,19 @@ def relocate(binary, library_directory, copied=None):
     copied = {} if copied is None else copied
     library_directory.mkdir(parents=True, exist_ok=True)
     for name in dependencies(binary):
-        if not name.startswith("/") or name.startswith(("/System/Library/", "/usr/lib/")):
+        # A copied Homebrew dylib may resolve siblings via @rpath even when
+        # its parent used an absolute install name (e.g. libbrotlidec).
+        if name.startswith(("@rpath/", "@loader_path/")):
+            original = next((src for src, dest in copied.items() if dest == binary), None)
+            if original is None:
+                continue
+            source = (original.parent / name.split("/", 1)[1]).resolve()
+            if not source.is_file():
+                continue
+        elif name.startswith("/") and not name.startswith(("/System/Library/", "/usr/lib/")):
+            source = Path(name).resolve()
+        else:
             continue
-        source = Path(name).resolve()
         if source == binary.resolve():
             continue
         if source not in copied:

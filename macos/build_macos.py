@@ -82,6 +82,7 @@ def build(output):
     if source.count(original) != 1:
         raise RuntimeError("The pinned SUPer config hook changed unexpectedly")
     patched.write_text(source.replace(original, "config_file = Path(os.environ['SUPCRAFT_JOB_CONFIG']) if 'SUPCRAFT_JOB_CONFIG' in os.environ else application_path.joinpath('config.ini')"))
+    shutil.copy2(ROOT / "runtime/gpu_fallback.py", site / "gpu_fallback.py")
     run(python, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--name", "super-cli", "--distpath", stage / "frozen", "--workpath", stage / "pyinstaller-work", "--specpath", stage,
         "--paths", ROOT / "runtime", "--add-data", str(patched) + ":.", "--collect-all", "SUPer", "--collect-all", "SSIM_PIL", "--collect-all", "pyopencl", "--collect-all", "brule", "--collect-all", "piliq", "--collect-all", "scenaristream", ROOT / "runtime/super_entry.py")
 
