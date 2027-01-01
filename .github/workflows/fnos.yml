@@ -1,8 +1,8 @@
 name: SupCraft fnOS
 on:
   push:
-    branches: [build/v1.0.0-native]
-    paths: ['fnos/**', '.github/workflows/fnos.yml']
+    branches: [main]
+    paths: ['fnos/**', 'macos/SupCraft.Core/**', '.github/workflows/fnos.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,11 +72,3 @@ jobs:
           bash fnos/build.sh
           cd fnos/dist
           sha256sum *.fpk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SupCraft-fnOS-x64
-          path: |
-            fnos/dist/*.fpk
-            fnos/dist/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 14
