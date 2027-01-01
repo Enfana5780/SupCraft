@@ -1,7 +1,7 @@
 appname=supcraft
 version=1.0.0
 display_name=SupCraft
-desc=ASS 字幕转换、SUP 逐条预览与 MKV 批量封装
+desc=看电影、追动画时，播放器识别不了字幕字体？一到特效字幕就卡顿？SupCraft 在 NAS 上把 ASS 字幕预先渲染成 SUP 图形字幕，再内嵌到 MKV 中。支持 PGS 的播放器无需安装原字体，也不用实时渲染复杂特效，有助于减少卡顿。支持批量转换、字体检查和逐条预览，也可导出 BDN XML 与 PNG 图片序列。封装时无需重新编码视频。关闭浏览器后，任务仍会在 NAS 后台继续执行。
 source=thirdparty
 platform=x86
 maintainer=Enfana5780

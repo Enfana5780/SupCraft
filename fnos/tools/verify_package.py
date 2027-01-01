@@ -3,11 +3,13 @@
 
 Usage:
   verify_package.py stage <staging-dir> --version 1.0.0 --csproj <path>
-  verify_package.py fpk <package.fpk> --version 1.0.0
+  verify_package.py fpk <package.fpk> --version 1.0.0 [--cert <cert.pem>]
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import fnmatch
 import hashlib
 import io
@@ -16,8 +18,10 @@ import os
 import posixpath
 import re
 import stat
+import subprocess
 import sys
 import tarfile
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -71,6 +75,9 @@ INNER_FONT_NAME = "fonts/NotoSansCJKsc-Regular.otf"
 ELF_MAGIC = b"\x7fELF"
 ELF_MACHINE_X86_64 = 62
 FONT_MAGICS = (b"OTTO", b"\x00\x01\x00\x00", b"ttcf", b"true")
+SIGNATURE_VERSION = 1
+SIGNATURE_ALGORITHM = "RSA-SHA256"
+SIGNATURE_PREFIX = b"FNPACK-SIGNATURE-V1\n"
 
 
 class Checker:
@@ -87,6 +94,256 @@ class Checker:
             return 1
         print("package verification passed")
         return 0
+
+
+def run_openssl(
+    check: Checker,
+    arguments: list[str],
+    label: str,
+    data: bytes | None = None,
+) -> bytes | None:
+    try:
+        result = subprocess.run(
+            ["openssl", *arguments],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        check.fail(f"{label}: cannot run openssl: {error}")
+        return None
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()
+        check.fail(f"{label}: openssl failed: {detail or f'exit {result.returncode}'}")
+        return None
+    return result.stdout
+
+
+def certificate_der(check: Checker, data: bytes, label: str, require_pem: bool = False) -> bytes | None:
+    is_pem = b"-----BEGIN CERTIFICATE-----" in data
+    if require_pem and not is_pem:
+        check.fail(f"{label}: certificate must be PEM")
+        return None
+    inform = "PEM" if is_pem else "DER"
+    return run_openssl(check, ["x509", "-inform", inform, "-outform", "DER"], label, data)
+
+
+def require_outer_file(
+    check: Checker,
+    outer_members: list[tarfile.TarInfo],
+    name: str,
+    label: str,
+) -> tarfile.TarInfo | None:
+    matches = [m for m in outer_members if normalize_name(m.name) == name]
+    if len(matches) != 1:
+        check.fail(f"{label}: expected exactly one {name}, found {len(matches)}")
+        return None
+    member = matches[0]
+    if not member.isfile():
+        check.fail(f"{label}: {name} is not a regular file")
+        return None
+    return member
+
+
+def verify_checksums(
+    check: Checker,
+    outer: tarfile.TarFile,
+    outer_members: list[tarfile.TarInfo],
+    checksums_raw: bytes,
+) -> None:
+    label = "signed fpk: META-INF/checksums.json"
+    try:
+        data = json.loads(checksums_raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        check.fail(f"{label}: invalid JSON: {error}")
+        return
+    if not isinstance(data, dict):
+        check.fail(f"{label}: must be an object")
+        return
+    if type(data.get("version")) is not int or data.get("version") != SIGNATURE_VERSION:
+        check.fail(f"{label}: version must be 1, got {data.get('version')!r}")
+    if data.get("hash") != "sha256":
+        check.fail(f"{label}: hash must be 'sha256', got {data.get('hash')!r}")
+    files = data.get("files")
+    if not isinstance(files, list):
+        check.fail(f"{label}: files must be a list")
+        return
+
+    listed: dict[str, str | None] = {}
+    for index, entry in enumerate(files):
+        item_label = f"{label}: files[{index}]"
+        if not isinstance(entry, dict):
+            check.fail(f"{item_label}: must be an object")
+            continue
+        raw_path = entry.get("path")
+        digest = entry.get("sha256")
+        if not isinstance(raw_path, str) or not raw_path:
+            check.fail(f"{item_label}: path must be a non-empty string")
+            continue
+        if raw_path.startswith("/") or ".." in raw_path.split("/"):
+            check.fail(f"{item_label}: invalid path {raw_path!r}")
+            continue
+        path = normalize_name(raw_path)
+        if not path or path in (".", "..") or path.startswith("../"):
+            check.fail(f"{item_label}: invalid path {raw_path!r}")
+            continue
+        if path in listed:
+            check.fail(f"{label}: duplicate path {path!r}")
+            continue
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            check.fail(f"{item_label}: sha256 must be 64 lowercase hex characters")
+            listed[path] = None
+            continue
+        listed[path] = digest
+
+    actual: dict[str, tarfile.TarInfo] = {}
+    for member in outer_members:
+        if not member.isfile():
+            continue
+        name = normalize_name(member.name)
+        if name in actual:
+            check.fail(f"outer tar: duplicate path {name!r}")
+            continue
+        actual[name] = member
+
+    for name in actual:
+        if name == "META-INF" or name.startswith("META-INF/"):
+            continue
+        if name not in listed:
+            check.fail(f"{label}: file is not covered by checksums: {name}")
+
+    for name, digest in listed.items():
+        member = actual.get(name)
+        if member is None:
+            check.fail(f"{label}: listed file is missing or not a regular file: {name}")
+            continue
+        if digest is None:
+            continue
+        actual_digest = hashlib.sha256(read_member(outer, member)).hexdigest()
+        if actual_digest != digest:
+            check.fail(
+                f"{label}: sha256 mismatch for {name} "
+                f"(manifest {digest!r}, actual {actual_digest!r})"
+            )
+
+
+def verify_signature(
+    check: Checker,
+    cert_path: Path,
+    outer: tarfile.TarFile,
+    outer_members: list[tarfile.TarInfo],
+) -> None:
+    label = "signed fpk"
+    try:
+        cert_data = cert_path.read_bytes()
+    except OSError as error:
+        check.fail(f"{label}: cannot read certificate {cert_path}: {error}")
+        return
+    cert_der = certificate_der(check, cert_data, f"{label}: --cert {cert_path}")
+    if cert_der is None:
+        return
+
+    sig_member = require_outer_file(check, outer_members, "META-INF/signature.json", label)
+    dev_member = require_outer_file(check, outer_members, "META-INF/developer.crt", label)
+    sums_member = require_outer_file(check, outer_members, "META-INF/checksums.json", label)
+    if sig_member is None or dev_member is None or sums_member is None:
+        return
+
+    dev_der = certificate_der(
+        check,
+        read_member(outer, dev_member),
+        f"{label}: META-INF/developer.crt",
+        require_pem=True,
+    )
+    if dev_der is not None and dev_der != cert_der:
+        check.fail(f"{label}: META-INF/developer.crt does not match --cert certificate (DER)")
+
+    checksums_raw = read_member(outer, sums_member)
+    verify_checksums(check, outer, outer_members, checksums_raw)
+
+    try:
+        signature_data = json.loads(read_member(outer, sig_member).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        check.fail(f"{label}: META-INF/signature.json is invalid JSON: {error}")
+        return
+    if not isinstance(signature_data, dict):
+        check.fail(f"{label}: META-INF/signature.json must be an object")
+        return
+    if type(signature_data.get("version")) is not int or signature_data.get("version") != SIGNATURE_VERSION:
+        check.fail(
+            f"{label}: signature.json version must be 1, "
+            f"got {signature_data.get('version')!r}"
+        )
+    if signature_data.get("algorithm") != SIGNATURE_ALGORITHM:
+        check.fail(
+            f"{label}: signature.json algorithm must be {SIGNATURE_ALGORITHM!r}, "
+            f"got {signature_data.get('algorithm')!r}"
+        )
+    cert_sha256 = hashlib.sha256(cert_der).hexdigest()
+    declared_sha256 = signature_data.get("certificate_sha256")
+    if not isinstance(declared_sha256, str) or declared_sha256 != cert_sha256:
+        check.fail(
+            f"{label}: signature.json certificate_sha256 does not match --cert "
+            f"(expected {cert_sha256!r}, got {declared_sha256!r})"
+        )
+    payload_sha256 = declared_sha256 if isinstance(declared_sha256, str) else cert_sha256
+
+    signature_text = signature_data.get("signature")
+    signature_bytes: bytes | None = None
+    if not isinstance(signature_text, str) or not signature_text:
+        check.fail(f"{label}: signature.json signature must be a non-empty base64 string")
+    else:
+        try:
+            signature_bytes = base64.b64decode(signature_text, validate=True)
+        except (binascii.Error, ValueError) as error:
+            check.fail(f"{label}: signature.json signature is not valid base64: {error}")
+        else:
+            if not signature_bytes:
+                check.fail(f"{label}: signature.json signature is empty")
+                signature_bytes = None
+    if signature_bytes is None:
+        return
+
+    public_key = run_openssl(
+        check,
+        ["x509", "-inform", "DER", "-pubkey", "-noout"],
+        f"{label}: trusted certificate",
+        cert_der,
+    )
+    if public_key is None:
+        return
+    if run_openssl(
+        check,
+        ["rsa", "-pubin", "-noout"],
+        f"{label}: certificate public key must be RSA",
+        public_key,
+    ) is None:
+        return
+
+    with tempfile.TemporaryDirectory() as directory:
+        temp = Path(directory)
+        key_path = temp / "public.pem"
+        sig_path = temp / "signature.bin"
+        try:
+            key_path.write_bytes(public_key)
+            sig_path.write_bytes(signature_bytes)
+        except OSError as error:
+            check.fail(f"{label}: cannot prepare openssl input: {error}")
+            return
+        payload = SIGNATURE_PREFIX + payload_sha256.encode("utf-8") + b"\n" + checksums_raw
+        run_openssl(
+            check,
+            [
+                "dgst",
+                "-sha256",
+                "-verify",
+                str(key_path),
+                "-signature",
+                str(sig_path),
+            ],
+            f"{label}: META-INF/signature.json RSA-SHA256 signature",
+            payload,
+        )
 
 
 def read_manifest(text: str) -> dict[str, str]:
@@ -512,10 +769,17 @@ def validate_tar_symlinks(check: Checker, entries: dict[str, tarfile.TarInfo], l
                 check.fail(f"{label}: dangling hardlink {name} -> {member.linkname}")
 
 
-def check_tar_modes(check: Checker, entries: dict[str, tarfile.TarInfo], label: str) -> None:
+def check_tar_modes(
+    check: Checker,
+    entries: dict[str, tarfile.TarInfo],
+    label: str,
+    allow_signed_symlink_modes: bool = False,
+) -> None:
     for name, member in entries.items():
         expected = expected_mode(member)
         actual = member.mode & 0o7777
+        if allow_signed_symlink_modes and member.issym() and actual in (0o755, 0o777):
+            continue
         if actual != expected:
             check.fail(f"{label}: {name or '.'} has mode {oct(actual)}, expected {oct(expected)}")
 
@@ -579,14 +843,22 @@ def verify_fpk(args: argparse.Namespace) -> int:
     if not path.is_file():
         print(f"error: fpk not found: {path}", file=sys.stderr)
         return 1
+    cert_path = Path(args.cert) if args.cert is not None else None
+    if cert_path is not None and not cert_path.is_file():
+        print(f"error: certificate not found: {cert_path}", file=sys.stderr)
+        return 1
     try:
         with tarfile.open(path, "r:gz") as outer:
             outer_members = outer.getmembers()
             for member in outer_members:
                 name = normalize_name(member.name)
-                if name.startswith("META-INF/signature") or name.startswith("META-INF/developer"):
+                if cert_path is None and (
+                    name.startswith("META-INF/signature") or name.startswith("META-INF/developer")
+                ):
                     check.fail("fpk must be unsigned (run fnpack build --nosign)")
             outer_entries = {normalize_name(member.name): member for member in outer_members}
+            if cert_path is not None:
+                verify_signature(check, cert_path, outer, outer_members)
             check_tar_modes(check, outer_entries, "outer tar")
             validate_tar_symlinks(check, outer_entries, "outer tar")
 
@@ -657,7 +929,12 @@ def verify_fpk(args: argparse.Namespace) -> int:
         with tarfile.open(fileobj=io.BytesIO(inner_data), mode="r:gz") as inner:
             inner_members = inner.getmembers()
             entries = {normalize_name(member.name): member for member in inner_members}
-            check_tar_modes(check, entries, "inner app.tgz")
+            check_tar_modes(
+                check,
+                entries,
+                "inner app.tgz",
+                allow_signed_symlink_modes=cert_path is not None,
+            )
             validate_tar_symlinks(check, entries, "inner app.tgz")
 
             for name in entries:
@@ -791,6 +1068,7 @@ def main() -> int:
     fpk = subparsers.add_parser("fpk")
     fpk.add_argument("path")
     fpk.add_argument("--version", required=True)
+    fpk.add_argument("--cert", help="developer certificate; require and verify a signed FPK")
     fpk.set_defaults(func=verify_fpk)
 
     args = parser.parse_args()

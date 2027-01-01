@@ -2,11 +2,30 @@
 
 SupCraft 支持批量将 ASS 转换为 SUP、BDN XML + PNG 或两者同时输出，还可以逐条预览 SUP 并把字幕封装进 MKV。
 
-| 平台 | 环境与用法 |
-| --- | --- |
-| [Windows](docs/DESKTOP.md) | 64 位系统和 .NET Framework 4.8。默认使用 libass，兼容模式另需 32 位 AviSynth+。 |
-| [macOS](macos/README.md) | Apple Silicon Mac，macOS 15 及以上。支持本机构建 DMG。 |
-| [飞牛 fnOS](fnos/README.md) | x86_64，fnOS 1.2.0401 及以上。管理员可通过网页管理 NAS 上的后台任务。 |
+## 下载与安装
+
+| 平台 | 下载渠道 | 系统要求 |
+| --- | --- | --- |
+| [Windows](docs/DESKTOP.md) | [GitHub Releases · ZIP](https://github.com/Enfana5780/SupCraft/releases/latest) | 64 位系统和 .NET Framework 4.8。兼容模式另需 32 位 AviSynth+。 |
+| [macOS](macos/README.md) | [GitHub Releases · DMG](https://github.com/Enfana5780/SupCraft/releases/latest) | Apple Silicon Mac，macOS 15 及以上。 |
+| [飞牛 fnOS](fnos/README.md) | **请到飞牛商店下载** | x86_64，fnOS 1.2.0401 及以上，管理员账号。 |
+
+在飞牛应用中心搜索 **SupCraft**，上架时间和可用版本以商店为准。GitHub Releases 仅提供 Windows 和 macOS 安装包。
+
+## 飞牛版界面
+
+![飞牛版转换工作台，左侧选择 ASS 字幕，右侧配置输出和字体](assets/screenshots/fnos-workbench.png)
+
+<details>
+<summary>查看 SUP 预览和 MKV 封装</summary>
+
+![按时间码逐条核对 SUP 字幕位图](assets/screenshots/fnos-preview.png)
+
+![批量检查 MKV 视频与 SUP 字幕配对](assets/screenshots/fnos-mux.png)
+
+</details>
+
+## Windows 界面
 
 ![SupCraft Windows 转换界面（早期版本）](assets/screenshots/windows-main.png)
 

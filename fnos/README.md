@@ -1,11 +1,17 @@
 # SupCraft 1.0.0 · 飞牛 fnOS
 
-在 NAS 上批量把 ASS 转换成蓝光 PGS 字幕（SUP）、BDN XML 和 PNG。任务由 NAS 执行，提交后可以关闭浏览器。适用于 **x86_64、fnOS 1.2.0401 及以上**，使用飞牛统一网关，仅供受信任的管理员使用。此版为未签名的手动安装包。
+**请到飞牛商店下载**。在应用中心搜索 **SupCraft**，上架时间和可用版本以商店为准。
+
+看电影、追动画时，播放器识别不了字幕字体？一到特效字幕就卡顿？SupCraft 在 NAS 上把 ASS 字幕预先渲染成 SUP 图形字幕，再内嵌到 MKV 中。支持 PGS 的播放器无需安装原字体，也不用实时渲染复杂特效，有助于减少卡顿。
+
+支持批量转换、字体检查和逐条预览，也可导出 BDN XML 与 PNG 图片序列。封装时无需重新编码视频。关闭浏览器后，任务仍会在 NAS 后台继续执行。
+
+适用于 **x86_64、fnOS 1.2.0401 及以上**，通过飞牛统一网关访问，仅供受信任的管理员使用。
 
 ## 安装和升级
 
-1. 首次安装时，在飞牛应用中心选择手动安装，选择 `supcraft_1.0.0_x86.fpk`。如果系统提示未签名，请核对来源及随包提供的 SHA-256。
-2. 从 0.8.0、0.9.x、0.10.0 或 0.11.0 升级时，先等任务结束，停止应用，备份应用数据目录（含数据库、WAL 和日志），再用相同应用名覆盖升级。保留原包以便回退。避免先卸载，卸载时应用数据的保留取决于系统选项。
+1. 用管理员账号打开飞牛应用中心，搜索 SupCraft，按应用详情页提示安装。请自行准备 ASS 字幕和用于封装的 MKV 视频。
+2. 从旧版升级前，先等任务结束，停止应用，备份应用数据目录（含数据库、WAL 和日志），再按应用中心提示升级。请勿先卸载，以免丢失数据。
 3. 从飞牛桌面启动 SupCraft。服务使用 `/app/supcraft/`，不需要额外开放端口。若看不到入口，先确认账号是管理员且系统版本符合要求。
 4. 已保存的目录和任务仍用原有 SQLite 格式。0.8.0 没有记录任务提交者，未完成的旧任务无法在后台验证身份，需重新选择字幕提交，或从失败记录中重试。
 
@@ -82,7 +88,7 @@ SUPCRAFT_BUILTIN_FONTS="$PWD/fnos/assets/fonts" dotnet run --project fnos/SupCra
 
 ## 构建 FPK
 
-本工作区的 `fnos/package/app/tools` 已备好 Linux 原生工具。新检出源码时，这些二进制不纳入 Git，先按 [工具说明](tools/README.md) 准备。使用与构建主机匹配的 fnpack，确认文件可执行。
+以下仅供开发者本地测试。请按[工具说明](tools/README.md)准备未纳入 Git 的 Linux 原生程序，选用与构建主机匹配的 fnpack 并确认文件可执行。默认构建生成未签名的调试包。
 
 ```bash
 FNPACK_BIN=/absolute/path/to/fnpack bash fnos/build.sh
@@ -91,16 +97,14 @@ python3 fnos/tools/verify_package.py fpk fnos/dist/supcraft_1.0.0_x86.fpk --vers
 
 脚本从干净的临时目录组装。只在已自行准备好当前版本 linux-x64 自包含发布目录 `package/app/bin` 时使用 `SKIP_PUBLISH=1`。Windows 建议用 WSL 的 Linux 文件系统保留软链接。
 
-第三方说明见 [项目声明](../THIRD-PARTY-NOTICES.md) 和 [本版审查记录](REVIEW.md)。公开分发前需复核原生工具、字体、依赖的许可、对应源码和签名要求。
+### 校验已签名的 FPK
 
-## 本次本地交付
-
-`dist` 中的 FPK 和同名 SHA-256 文件用于本机侧载核对。`样例` 中的 input.ass 可供试转，根目录为 1080p 23.976 fps 输出，hd 子目录为 720p 24 fps 输出。两套输出各自保留 XML 相对引用的 PNG 文件。验收记录和预览图仅使用测试数据。
-
-「样例/预览与封装」包含 7 条事件的测试字幕及一组短片和字幕。同名的「封装演示」文件可用来试封装，「封装成品」可用来对照轨道。真实文件测试可在仓库根运行以下命令。
+在安装了 OpenSSL 的环境中，用 `--cert` 指定从可信渠道单独取得的开发者公钥证书。请勿使用从待验包中提取的证书作为信任依据。验证时无需私钥。
 
 ```bash
-node fnos/tests/pgs-test.cjs fnos/web/pgs-worker.js fnos/dist/样例/output.sup fnos/dist/样例/hd/output.sup 'fnos/dist/样例/预览与封装/[北港] S01E01「启程」.sup'
+python3 fnos/tools/verify_package.py fpk /path/to/supcraft.fpk --version 1.0.0 --cert /path/to/developer.crt
 ```
 
-`supcraft-fnos-1.0.0-source.tar.gz` 是飞牛开发源码快照，包含 fnos、Core、Checks、许可和已有的上游归档，解压后从 fnos/README.md 开始。快照不含工作区历史、个人数据、样例目录、安装包、已编译的原生程序及其他桌面平台的完整工程。单独使用时需按构建说明准备原生程序。源码快照没有覆盖所有间接依赖的完整对应源码。
+校验器会核对证书、RSA-SHA256 签名、文件摘要和包结构。不传 `--cert` 时仅接受未签名的调试包。飞牛 GitHub Actions 工作流仅构建并校验，不上传 FPK。
+
+第三方说明见 [项目声明](../THIRD-PARTY-NOTICES.md) 和 [本版审查记录](REVIEW.md)。公开分发前需复核原生工具、字体、依赖的许可、对应源码和签名要求。
