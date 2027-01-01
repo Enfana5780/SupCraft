@@ -1,33 +1,37 @@
-# SupCraft v0.8
+# SupCraft v1.0.0
 
-ASS → SUP / BDN 图形字幕批量转换器，由 Codex 编写。
+SupCraft 支持批量将 ASS 转换为 SUP、BDN XML + PNG 或两者同时输出，还可以逐条预览 SUP 并把字幕封装进 MKV。
 
-![SupCraft Windows 主界面](assets/screenshots/windows-main.png)
+| 平台 | 环境与用法 |
+| --- | --- |
+| [Windows](docs/DESKTOP.md) | 64 位系统和 .NET Framework 4.8。默认使用 libass，兼容模式另需 32 位 AviSynth+。 |
+| [macOS](macos/README.md) | Apple Silicon Mac，macOS 15 及以上。支持本机构建 DMG。 |
+| [飞牛 fnOS](fnos/README.md) | x86_64，fnOS 1.2.0401 及以上。管理员可通过网页管理 NAS 上的后台任务。 |
 
-- Windows 提供 **libass / SUPer** 和 **AviSynth / VSFilterMod** 两条转换路线，默认使用 libass。
-- 支持 SUP、BDN XML + PNG，以及两者同时输出。
-- 支持免安装字体目录、缺失字体检查和批量字体替换；修改前自动备份原 ASS。
+![SupCraft Windows 转换界面（早期版本）](assets/screenshots/windows-main.png)
+
+## 转换、预览与封装
+
+- **密集特效逐帧加速** 在三端的 libass 路线默认开启。输出 SUP 或 SUP + BDN 时，720p、1080p 的 SDR 字幕若含连续高频特效，且未启用 GPU，程序会并行逐帧编码。普通字幕继续使用 SUPer，加速失败时自动回退。加速模式适合软件播放和 MKV 封装，文件可能更大。制作蓝光光盘请关闭该选项。
+- **SUP 预览** 支持按时间码分页查看字幕位图、跳转行号和点击放大。
+- **MKV 封装** 使用 MKVToolNix 的 mkvmerge 添加默认、非强制的 PGS 字幕轨，保留原有音视频和字幕轨。提交前请核对配对清单。选择覆盖源视频前请先备份。
+
+Windows 和 macOS 支持指定免安装字体目录、检查缺失字体和批量替换字体。替换前会备份原 ASS。
 
 ![SupCraft 字体管理](assets/screenshots/windows-font-manager.png)
 
-- 提供浅色 / 深色界面、完整路径提示和已运行时长显示。
-
-## 快速开始
+## Windows 快速开始
 
 1. 解压运行包，打开 `SupCraft.exe`，保留旁边的 `tools/` 文件夹。
 2. 添加或拖入 ASS；输出目录留空时，结果保存到每个 ASS 自己所在的目录。
 3. 如有配套字体，选择字体目录，通过“字体管理”检查或替换缺失字体。
 4. 选择核心、分辨率、帧率和输出格式，点击“开始批量转换”。
 
-## 平台与环境
-
-- **Windows：**运行包附带转换组件，无需另装 Python。SUPer 需要 64 位 Windows；AviSynth 路线另需安装 **32 位 AviSynth+**。
-- **macOS：**提供 Apple Silicon 版本，仅使用 libass / SUPer；详见 [Mac 说明](macos/README.md)。
-
-高分辨率、自定义尺寸、HDR 和渲染器差异见使用说明；请按目标视频设置帧率，并抽查转换结果。
-
 ## 文档与开发
 
+- [Mac 说明](macos/README.md)：系统要求、功能限制、本地构建与封装组件准备。
+- [飞牛 fnOS 说明](fnos/README.md)：安装升级、转换与封装、数据权限和 FPK 构建。
+- [桌面版说明](docs/DESKTOP.md)：三个工作区、本地打包步骤与测试包材料校验值。
 - [使用说明](docs/USAGE.md)：参数、字体管理、输出位置与常见问题。
 - [核心与选项详解](docs/MODES-AND-OPTIONS.md)：两条路线、输出开关和 GPU 行为。
 - [构建与维护](docs/DEVELOPMENT.md)：源码结构、构建、打包与检查命令。

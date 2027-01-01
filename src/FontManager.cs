@@ -66,8 +66,16 @@ class FontDialog:Form {
         designMinimum=MinimumSize;ready=true;ApplyDialogScale(scale,null);
     }
     internal void ApplyDialogScale(float scale,Rectangle? suggested){
-        if(!ready||scaling)return;scale=Math.Max(1F,Math.Min(4F,scale));scaling=true;SuspendLayout();var previous=ownedFonts.ToArray();ownedFonts.Clear();
+        if(!ready||scaling)return;
+        scale=Math.Max(1F,Math.Min(4F,scale));
+        if(ownedFonts.Count>0&&Math.Abs(uiScale-scale)<.001F){
+            if(suggested.HasValue)Bounds=suggested.Value;
+            return;
+        }
+        scaling=true;SuspendLayout();var previous=ownedFonts.ToArray();ownedFonts.Clear();
         try{
+            // Release the old monitor's minimum before the framework rescales the children.
+            MinimumSize=Size.Empty;
             float ratio=scale/uiScale;uiScale=scale;Scale(new SizeF(ratio,ratio));
             var fonts=new Dictionary<Font,Font>();
             foreach(var pair in designFonts){Font font;if(!fonts.TryGetValue(pair.Value,out font)){var source=pair.Value;float pixels=source.Unit==GraphicsUnit.Pixel?source.Size:source.SizeInPoints*96F/72F;font=new Font(source.FontFamily,pixels*scale,source.Style,GraphicsUnit.Pixel);fonts.Add(source,font);ownedFonts.Add(font);}pair.Key.Font=font;}
@@ -78,9 +86,13 @@ class FontDialog:Form {
                 table.RowTemplate.Height=(int)Math.Round(34*scale);table.ColumnHeadersHeight=(int)Math.Round(36*scale);
                 foreach(DataGridViewRow row in table.Rows)row.Height=table.RowTemplate.Height;
             }
-            var work=Screen.FromControl(Owner??this).WorkingArea;MinimumSize=new Size(Math.Min(work.Width,(int)Math.Round(designMinimum.Width*scale)),Math.Min(work.Height,(int)Math.Round(designMinimum.Height*scale)));
-            if(suggested.HasValue)Bounds=suggested.Value;
-            else Size=new Size(Math.Min(Width,work.Width),Math.Min(Height,work.Height));
+            var work=suggested.HasValue?Screen.FromRectangle(suggested.Value).WorkingArea:Screen.FromControl(Owner??this).WorkingArea;MinimumSize=new Size(Math.Min(work.Width,(int)Math.Round(designMinimum.Width*scale)),Math.Min(work.Height,(int)Math.Round(designMinimum.Height*scale)));
+            if(suggested.HasValue){
+                var bounds=suggested.Value;
+                bounds.Width=Math.Min(bounds.Width,work.Width);
+                bounds.Height=Math.Min(bounds.Height,work.Height);
+                Bounds=bounds;
+            }else Size=new Size(Math.Min(Width,work.Width),Math.Min(Height,work.Height));
         }finally{ResumeLayout(true);scaling=false;foreach(var font in previous)font.Dispose();Invalidate(true);}
     }
     protected override void WndProc(ref Message m){
@@ -99,21 +111,23 @@ sealed class FontManagerForm:FontDialog {
         paths=files;catalog=fonts;owner=parent;Owner=parent;Text="字体管理";StartPosition=FormStartPosition.CenterParent;
         Icon=parent.Icon;Font=UiTheme.BaseFont;BackColor=UiTheme.Background;ForeColor=UiTheme.Ink;ClientSize=new Size(960,610);MinimumSize=new Size(780,540);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(18),ColumnCount=1,RowCount=6,BackColor=UiTheme.Background};
+        // A default AutoSize column keeps the previous grid width after a DPI decrease.
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         foreach(var height in new[]{36,32,0,66,64,42})layout.RowStyles.Add(height==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,height));Controls.Add(layout);
         summary.Dock=DockStyle.Fill;summary.TextAlign=ContentAlignment.MiddleLeft;layout.Controls.Add(summary,0,0);
-        var filters=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiTheme.Background};
-        missingOnly.Text="仅显示缺失字体";missingOnly.Size=new Size(142,26);missingOnly.Margin=new Padding(0,5,16,0);missingOnly.CheckedChanged+=(s,e)=>RefreshRows();filters.Controls.Add(missingOnly);
+        var filters=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,BackColor=UiTheme.Background,Margin=new Padding(3,2,3,2)};
+        missingOnly.Text="仅显示缺失字体";missingOnly.Size=new Size(142,28);missingOnly.Margin=new Padding(0,0,16,0);missingOnly.CheckedChanged+=(s,e)=>RefreshRows();filters.Controls.Add(missingOnly);
         var rescan=Button("重新检查",()=>{if(usages.Any(x=>x.Replacement.Length>0)){message.Text="有待保存的替换，请先保存或撤销后再重新检查。";message.ForeColor=UiTheme.Danger;return;}try{catalog=owner.BuildFontCatalog();replacement.Items.Clear();replacement.Items.AddRange(catalog.Choices.Cast<object>().ToArray());Reload();}catch(Exception ex){message.Text=ex.Message;message.ForeColor=UiTheme.Danger;}});rescan.Size=new Size(104,28);filters.Controls.Add(rescan);layout.Controls.Add(filters,0,1);
         ConfigureGrid();layout.Controls.Add(grid,0,2);
         var edit=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=2,BackColor=UiTheme.Background,Padding=new Padding(0,8,0,0)};
         edit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,82));edit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));edit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,108));edit.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,108));edit.RowStyles.Add(new RowStyle(SizeType.Absolute,32));edit.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         edit.Controls.Add(new Label{Text="替换为",Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft},0,0);
-        replacement.DropDownStyle=ComboBoxStyle.DropDown;replacement.AutoCompleteMode=AutoCompleteMode.SuggestAppend;replacement.AutoCompleteSource=AutoCompleteSource.ListItems;replacement.MaxDropDownItems=15;replacement.Dock=DockStyle.Fill;replacement.FlatStyle=FlatStyle.Flat;replacement.BackColor=UiTheme.Input;replacement.ForeColor=UiTheme.Ink;
+        replacement.DropDownStyle=ComboBoxStyle.DropDown;replacement.AutoCompleteMode=AutoCompleteMode.SuggestAppend;replacement.AutoCompleteSource=AutoCompleteSource.ListItems;replacement.MaxDropDownItems=15;replacement.Anchor=AnchorStyles.Left|AnchorStyles.Right;replacement.Margin=Padding.Empty;replacement.FlatStyle=FlatStyle.Flat;replacement.BackColor=UiTheme.Input;replacement.ForeColor=UiTheme.Ink;
         replacement.Items.AddRange(catalog.Choices.Cast<object>().ToArray());edit.Controls.Add(replacement,1,0);set.Dock=reset.Dock=DockStyle.Fill;set.Margin=reset.Margin=new Padding(8,0,0,0);set.Click+=(s,e)=>StageSelected();reset.Click+=(s,e)=>{foreach(var row in Selected())row.Replacement="";RefreshRows();};edit.Controls.Add(set,2,0);edit.Controls.Add(reset,3,0);
         var help=new Label{Text="可多选字体批量设置；下拉框包含系统及所选字体目录中的字体，可输入名称定位。",Dock=DockStyle.Fill,ForeColor=UiTheme.Muted,TextAlign=ContentAlignment.MiddleLeft};edit.Controls.Add(help,0,1);edit.SetColumnSpan(help,4);layout.Controls.Add(edit,0,3);
         message.Dock=DockStyle.Fill;message.TextAlign=ContentAlignment.MiddleLeft;message.ForeColor=UiTheme.Muted;layout.Controls.Add(message,0,4);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,BackColor=UiTheme.Background};
-        actions.Controls.Add(Button("关闭",Close));apply.Size=new Size(190,36);apply.Click+=(s,e)=>SaveChanges();actions.Controls.Add(apply);
+        actions.Controls.Add(Button("关闭",Close));apply.Size=new Size(190,36);apply.Margin=new Padding(8,0,0,0);apply.Click+=(s,e)=>SaveChanges();actions.Controls.Add(apply);
         actions.Controls.Add(Button("导出报告…",Export));actions.Controls.Add(Button("收集可用字体…",()=>owner.CollectManagedFonts(usages.Where(x=>!x.Missing).Select(x=>x.Name).ToArray(),this)));layout.Controls.Add(actions,0,5);
         FormClosing+=(s,e)=>{if(usages.Any(x=>x.Replacement.Length>0)&&MessageBox.Show(this,"有尚未保存的字体替换，关闭并放弃这些替换？","字体管理",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)e.Cancel=true;};
         Reload();FinishLayout(parent.UiScale);

@@ -1,6 +1,6 @@
 # SupCraft for macOS
 
-macOS 版 v1.0.0 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶部提供转换工作台、SUP 预览和 MKV 封装。使用 libass / ass2bdnxml 渲染，按字幕内容选择逐帧编码或 SUPer。见[新版用法与本地打包步骤](../docs/DESKTOP.md)。
+当前版本 1.0.0 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶部提供转换工作台、SUP 预览和 MKV 封装。使用 libass / ass2bdnxml 渲染，按字幕内容选择逐帧编码或 SUPer。见[新版用法与本地打包步骤](../docs/DESKTOP.md)。
 
 应用保留 macOS 原生标题栏及浅色、深色主题。工作台左侧显示任务和目录，右侧设置转换参数，底部显示日志。
 
@@ -12,7 +12,7 @@ macOS 版 v1.0.0 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶�
 
 打开 DMG，将 `SupCraft.app` 拖入“应用程序”，或直接解压 ZIP。程序包内包含 .NET 运行时、ASS 渲染器、Python 编码器与原生依赖，使用时无需安装 Homebrew、Python 或 AviSynth。
 
-首版使用本机临时签名，没有 Apple Developer ID 公证；首次运行可能需要在系统“隐私与安全性”中允许打开。
+本版使用本机临时签名，没有 Apple Developer ID 公证；首次运行可能需要在系统“隐私与安全性”中允许打开。
 
 1. 点击“添加 ASS…”或将 ASS 拖入窗口，支持多选和批量转换。
 2. 输出目录默认留空，保存到每个 ASS 各自所在目录；也可选择目录集中输出。按需选择字体目录，然后打开“字体管理”。
@@ -40,15 +40,43 @@ macOS 版 v1.0.0 支持 macOS 15 及以上的 Apple Silicon（arm64）Mac。顶�
 
 ## 从源码构建
 
-需要 Apple Silicon Mac、macOS 15+、原生 arm64 的 .NET 10 SDK、Python 3.11、Xcode Command Line Tools 和 Homebrew。请在原生 arm64 终端运行，勿使用 Rosetta。在源码根目录执行：
+需要 Apple Silicon Mac、macOS 15 或以上、原生 arm64 的 .NET 10 SDK、Python 3.11、Xcode Command Line Tools 和 Homebrew。在仓库根目录使用原生 arm64 终端，勿使用 Rosetta。
+
+### 1. 准备依赖
+
+~~~sh
+brew install libass libpng libimagequant pkg-config meson ninja
+~~~
+
+### 2. 可选，随包提供 MKV 封装工具
+
+如需在应用中内置 mkvmerge，请在构建前准备 [MKVToolNix Mac arm64 104.0](https://mkvtoolnix.download/macos/releases/104.0/MKVToolNix-104.0-1-arm64.dmg)。以下命令会下载并校验镜像，复制程序和 Qt 依赖后卸载镜像。校验值见 [桌面版说明](../docs/DESKTOP.md)。跳过这一步时请勿创建空的 macos/vendor/mkvtoolnix 目录，使用封装功能时可以另行安装 MKVToolNix。
 
 ```sh
-brew install libass libpng libimagequant pkg-config meson ninja
-dotnet run --project macos/SupCraft.Checks -c Release
-python3.11 macos/build_macos.py
+(
+set -e
+work="$(mktemp -d)"
+dmg="$work/MKVToolNix-104.0-1-arm64.dmg"
+curl -fsSL --retry 3 https://mkvtoolnix.download/macos/releases/104.0/MKVToolNix-104.0-1-arm64.dmg -o "$dmg"
+echo "ce35092310e8f51a0cc0a1b5ba52fe2ca8fea8af4a8c0e4cf9f07bb70ecd3bd5  $dmg" | shasum -a 256 -c -
+hdiutil attach -readonly -nobrowse -mountpoint "$work/mkv" "$dmg"
+trap 'hdiutil detach "$work/mkv"' EXIT
+mkdir -p macos/vendor/mkvtoolnix/libs
+cp -L "$(find "$work/mkv" -name mkvmerge -type f | head -1)" macos/vendor/mkvtoolnix/mkvmerge
+cp -L "$(find "$work/mkv" -name libQt6Core.6.dylib | head -1)" macos/vendor/mkvtoolnix/libs/libQt6Core.6.dylib
+chmod +x macos/vendor/mkvtoolnix/mkvmerge
+macos/vendor/mkvtoolnix/mkvmerge --version
+)
 ```
 
-构建脚本固定上游源码提交与 Python 主要依赖，生成原生渲染器、冻结编码器、自包含 `.app`、ZIP、DMG 和 SHA256 清单。默认输出为 `macos/dist/`。构建会启动原生界面，并实际验证目录字体渲染、索引 PNG、高分辨率 BDN 和 SUP + BDN 转换；失败时停止打包。
+### 3. 编译、运行测试并生成 DMG
+
+~~~sh
+dotnet run --project macos/SupCraft.Checks -c Release
+python3.11 macos/build_macos.py
+~~~
+
+构建脚本会启动原生界面，验证目录字体、索引 PNG、高分辨率 BDN 和 SUP + BDN 转换，通过后在 macos/dist/ 下生成 ZIP、DMG 和 SHA-256 清单。
 
 GitHub Actions 工作流仅在 Apple Silicon Mac 上执行构建和转换检查，通过后提供 arm64 DMG / ZIP 安装包。构建脚本会拒绝非 arm64 环境；工作流产物保留 30 天。
 

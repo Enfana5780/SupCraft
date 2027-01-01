@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -35,18 +35,58 @@ sealed class ConversionException:Exception {
 static class AssParser {
     // Only structurally valid events with an empty/whitespace Text field are
     // omitted. Override tags and drawing commands are deliberately preserved.
-    public static void WriteConversionCopy(string source,string target,AssInfo info){
-        if(info.SkippedEmptyLines.Count==0){File.Copy(source,target,true);return;}
+    public static void WriteConversionCopy(string source,string target,AssInfo info,bool forceUtf8Bom=false){
+        if(!forceUtf8Bom&&info.SkippedEmptyLines.Count==0){File.Copy(source,target,true);return;}
         byte[] bytes=File.ReadAllBytes(source);bool bom=bytes.Length>=3&&bytes[0]==0xef&&bytes[1]==0xbb&&bytes[2]==0xbf;
         Encoding encoding;string text;
         try{encoding=new UTF8Encoding(false,true);text=encoding.GetString(bytes,bom?3:0,bytes.Length-(bom?3:0));}
         catch(DecoderFallbackException){encoding=Encoding.GetEncoding(936);text=encoding.GetString(bytes);bom=false;}
-        string newline=text.Contains("\r\n")?"\r\n":"\n";
+        text=text.TrimStart('\ufeff');
         var skipped=new HashSet<int>(info.SkippedEmptyLines);
-        string cleaned=String.Join(newline,text.Replace("\r\n","\n").Split('\n').Where((line,index)=>!skipped.Contains(index+1)));
-        byte[] output=encoding.GetBytes(cleaned);
-        if(bom){byte[] withBom=new byte[output.Length+3];withBom[0]=0xef;withBom[1]=0xbb;withBom[2]=0xbf;Buffer.BlockCopy(output,0,withBom,3,output.Length);output=withBom;}
-        File.WriteAllBytes(target,output);
+        string[] lines=text.Split('\n');var builder=new StringBuilder(text.Length);
+        for(int i=0;i<lines.Length;i++){
+            if(skipped.Contains(i+1))continue;
+            builder.Append(lines[i]);if(i<lines.Length-1)builder.Append('\n');
+        }
+        if(forceUtf8Bom||bom)encoding=new UTF8Encoding(true);
+        File.WriteAllText(target,builder.ToString(),encoding);
+    }
+    static string Centiseconds(long time){
+        return String.Format(CultureInfo.InvariantCulture,"{0}:{1:00}:{2:00}.{3:00}",time/360000,time/6000%60,time/100%60,time%100);
+    }
+    // ass2bdnxml skips to the next event boundary when the first frame of a
+    // fade is transparent. A fully invisible cue forces another sample without
+    // editing the original dialogue, its timing, or the fade curve.
+    public static int GuardFadeStarts(string copy){
+        string text;
+        try{text=File.ReadAllText(copy,new UTF8Encoding(false,true));}
+        catch(DecoderFallbackException){text=File.ReadAllText(copy,Encoding.GetEncoding(936));}
+        var seen=new HashSet<long>();
+        var lines=new List<string>();
+        string[] format=null;
+        bool events=false;
+        foreach(string raw in text.Replace("\r\n","\n").Split('\n')){
+            lines.Add(raw);string line=raw.Trim();
+            if(line.StartsWith("[")&&line.EndsWith("]")){
+                events=line.Equals("[Events]",StringComparison.OrdinalIgnoreCase);format=null;
+            }
+            if(!events)continue;
+            if(line.StartsWith("Format:",StringComparison.OrdinalIgnoreCase))
+                format=line.Substring(7).Split(',').Select(x=>x.Trim().ToLowerInvariant()).ToArray();
+            if(format==null||!line.StartsWith("Dialogue:",StringComparison.OrdinalIgnoreCase))continue;
+            var fields=line.Substring(9).Trim().Split(new[]{','},format.Length);
+            int a=Array.IndexOf(format,"start"),b=Array.IndexOf(format,"end"),t=Array.IndexOf(format,"text");
+            if(fields.Length!=format.Length||a<0||b<0||t!=format.Length-1||
+               !Regex.IsMatch(fields[t],@"\{[^}]*\\fad\(\s*[1-9]\d*\s*,",RegexOptions.IgnoreCase))continue;
+            long start=(long)Math.Round(ParseTime(fields[a],lines.Count)*100);
+            if(ParseTime(fields[b],lines.Count)*100<start+10||!seen.Add(start))continue;
+            fields[a]=Centiseconds(start+1);fields[b]=Centiseconds(start+5);
+            fields[t]=@"{\an7\pos(1,1)\alpha&HFF&}.";
+            int effect=Array.IndexOf(format,"effect");if(effect>=0)fields[effect]="";
+            lines.Add("Dialogue: "+String.Join(",",fields));
+        }
+        if(seen.Count>0)File.WriteAllText(copy,String.Join("\n",lines),new UTF8Encoding(true));
+        return seen.Count;
     }
     static double ParseTime(string value,int line){
         var m=Regex.Match(value.Trim(),@"^(\d+):([0-5]\d):([0-5]\d)\.(\d{1,3})$");
@@ -118,7 +158,7 @@ static class AssParser {
 sealed partial class MainForm:Form {
     readonly string tools=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"tools");
     readonly TextBox input=new TextBox(),output=new TextBox(),language=new TextBox(),log=new UiLogBox(),fontDirectory=new TextBox();
-    readonly CheckBox gpu=new UiCheckBox();readonly ToolTip tips=new ToolTip();
+    readonly CheckBox gpu=new UiCheckBox(),fastEffects=new UiCheckBox();readonly ToolTip tips=new ToolTip();
     Control fileActionsPanel;Button fontBrowse,outputBrowse;string[] batchFontFiles=new string[0];bool closeAfterBatch;
     readonly UiListView queue=new UiListView();readonly List<QueueItem> jobs=new List<QueueItem>();
     readonly UiSelect engine=new UiSelect(),resolution=new UiSelect(),fps=new UiSelect(),format=new UiSelect();
@@ -141,6 +181,7 @@ sealed partial class MainForm:Form {
     void UpdateOutputOptions(){
         bool compatible=engine.SelectedIndex==0;bool high=ResolutionName()=="1440p"||ResolutionName()=="2160p";
         autocrop.Enabled=buffer.Enabled=compatible;strict.Enabled=compatible&&format.SelectedIndex!=1;palette.Enabled=compatible&&format.SelectedIndex!=0||!compatible&&!high&&format.SelectedIndex==1;gpu.Enabled=!compatible&&format.SelectedIndex!=1;
+        fastEffects.Enabled=gpu.Enabled&&!hdr.Checked&&!gpu.Checked;
         if(optionsPanel!=null&&modernPanel!=null){optionsPanel.Visible=compatible;modernPanel.Visible=!compatible;LayoutSettings();}
     }
 
@@ -148,7 +189,7 @@ sealed partial class MainForm:Form {
     Dictionary<string,string> AvailableFontFiles(){var map=FontFileMap();foreach(string file in FontDirectory.ReadFiles(fontDirectory.Text)){map[NormalizeFont(Path.GetFileNameWithoutExtension(file))]=file;AddFontNames(map,file);}return map;}
     void LogSkippedEmptyEvents(string source,AssInfo ass){if(ass.SkippedEmptyLines.Count==0)return;Log("INFO",Path.GetFileName(source)+" · 跳过空字幕事件","忽略 "+ass.SkippedEmptyLines.Count+" 条内容为空的 Dialogue；行号："+String.Join("、",ass.SkippedEmptyLines.Take(20))+(ass.SkippedEmptyLines.Count>20?" …":"")+"。仅清理临时转换副本，原 ASS 保持不变。",null);}
     void WarnMissingFonts(string source,AssInfo ass){LogSkippedEmptyEvents(source,ass);using(var fonts=new InstalledFontCollection()){var installed=new HashSet<string>(fonts.Families.Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);var files=AvailableFontFiles();var missing=ass.Fonts.Where(x=>!FontAvailable(x,installed,files)).OrderBy(x=>x).ToArray();if(missing.Length>0)Log("WARN",Path.GetFileName(source)+" · 缺失字体",String.Join("、",missing),"安装字体或选择包含所需字体的文件夹后重试；替代字体可能改变字宽、换行和位置。");}}
-    void SetBatchControls(bool enabled){fileActionsPanel.Enabled=enabled;fontDirectory.Enabled=fontBrowse.Enabled=output.Enabled=outputBrowse.Enabled=enabled;foreach(var combo in new[]{engine,resolution,fps,format})combo.Enabled=enabled;language.Enabled=enabled;hdr.Enabled=enabled&&engine.SelectedIndex==1;dim.Enabled=enabled&&hdr.Enabled&&hdr.Checked;customWidth.Enabled=customHeight.Enabled=enabled&&IsCustomResolution();if(enabled)UpdateResolutionMode();else foreach(var c in new[]{autocrop,palette,buffer,strict,gpu})c.Enabled=false;}
+    void SetBatchControls(bool enabled){fileActionsPanel.Enabled=enabled;fontDirectory.Enabled=fontBrowse.Enabled=output.Enabled=outputBrowse.Enabled=enabled;foreach(var combo in new[]{engine,resolution,fps,format})combo.Enabled=enabled;language.Enabled=enabled;hdr.Enabled=enabled&&engine.SelectedIndex==1;dim.Enabled=enabled&&hdr.Enabled&&hdr.Checked;customWidth.Enabled=customHeight.Enabled=enabled&&IsCustomResolution();if(enabled)UpdateResolutionMode();else foreach(var c in new[]{autocrop,palette,buffer,strict,gpu,fastEffects})c.Enabled=false;}
     static void Row(TableLayoutPanel p,int row,string label,Control field,Control button){field.Dock=DockStyle.Fill;p.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,row);p.Controls.Add(field,1,row);p.Controls.Add(button,2,row);}
     void PickInput(){using(var d=new OpenFileDialog{Filter="ASS 字幕|*.ass",Multiselect=true})if(d.ShowDialog()==DialogResult.OK)AddFiles(d.FileNames);}
     void AddFiles(IEnumerable<string> paths){
@@ -210,7 +251,14 @@ sealed partial class MainForm:Form {
     }
     static string NormalizeFont(string value){return (value??"").Trim().TrimStart('@').Normalize(NormalizationForm.FormC).ToLowerInvariant();}
     internal string ResolveOutputDirectory(string source){return String.IsNullOrWhiteSpace(output.Text)?Path.GetDirectoryName(Path.GetFullPath(source)):Path.GetFullPath(output.Text.Trim());}
-    internal string ReserveOutputName(string source,string directory,HashSet<string> usedNames){string name=SafeName(Path.GetFileNameWithoutExtension(source)),candidate=name;int suffix=2;while(!usedNames.Add(Path.Combine(directory,candidate)))candidate=name+"_"+(suffix++);return candidate;}
+    internal string ReserveOutputName(string source,string directory,HashSet<string> usedNames){
+        string fullDirectory=Path.GetFullPath(directory);
+        int maxChars=MaxPathChars-fullDirectory.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar).Length-1-ReservedGraphicSuffix.Length;
+        if(maxChars<2)throw new ConversionException("输出命名","输出目录路径过长，无法生成合法的 Windows 文件名。","选择更短的输出目录。",directory);
+        string name=ClampName(SafeName(Path.GetFileNameWithoutExtension(source)),maxChars),candidate=name;int suffix=2;
+        while(usedNames.Contains(Path.Combine(directory,candidate))||OutputBaseExists(directory,candidate))candidate=AppendSuffix(name,suffix++,MaxBaseBytes,maxChars);
+        usedNames.Add(Path.Combine(directory,candidate));return candidate;
+    }
     void PickOutput(){using(var d=new FolderBrowserDialog())if(d.ShowDialog()==DialogResult.OK)output.Text=d.SelectedPath;}
     void TryPreflight(){try{info=AssParser.Read(input.Text);LogSkippedEmptyEvents(input.Text,info);Log("INFO","字幕预检通过",info.Events+" 条事件；最后时间 "+TimeSpan.FromSeconds(info.LastEnd)+"；脚本分辨率 "+info.Width+"×"+info.Height,null);var installed=new HashSet<string>(new InstalledFontCollection().Families.Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);var fontFiles=FontFileMap();var missing=info.Fonts.Where(x=>!FontAvailable(x,installed,fontFiles)).OrderBy(x=>x).ToArray();if(missing.Length>0)Log("WARN","发现缺失字体",String.Join("、",missing),"安装字体后再转换，否则渲染器会使用替代字体。字宽、换行和位置可能改变。");}catch(ConversionException e){ShowError(e);}}
     async Task ConvertAsync(){
@@ -227,21 +275,24 @@ sealed partial class MainForm:Form {
                 catch(Exception e){item.SubItems[0].Text="失败";item.SubItems[2].Text=e.Message;item.ForeColor=Color.Firebrick;failed++;Log("ERROR",Path.GetFileName((string)item.Tag)+" · 未处理异常",e.ToString(),"保留日志并报告此异常。");}
             }
             status.Text="批量完成：成功 "+passed+"，失败 "+failed;progress.Value=100;Log(failed==0?"INFO":"WARN","批量转换完成","成功 "+passed+"，失败 "+failed+"。双击失败任务可查看原因。",null);
-        }catch(OperationCanceledException){status.Text="已取消";Log("WARN","任务已取消","外部转换进程已停止。未完成的文件保留用于诊断。",null);}catch(ConversionException e){status.Text="失败："+e.Stage;ShowError(e);}catch(Exception e){status.Text="未处理异常";ShowError(new ConversionException("程序",e.Message,"保存日志并报告此异常。",e.ToString()));}finally{StopElapsed();if(active!=null){active.Dispose();active=null;}if(cts!=null){cts.Dispose();cts=null;}if(temporaryFonts!=null)temporaryFonts.Dispose();batchFontFiles=new string[0];SetBatchControls(true);start.Enabled=!customCanvasInvalid;cancel.Enabled=false;remove.Enabled=true;clear.Enabled=true;progress.Style=ProgressBarStyle.Blocks;if(closeAfterBatch)BeginInvoke((Action)Close);}
+        }catch(OperationCanceledException){status.Text="已取消";Log("WARN","任务已取消","外部转换进程已停止。未完成的文件保留用于诊断。",null);}catch(ConversionException e){status.Text="失败："+e.Stage;ShowError(e);}catch(Exception e){status.Text="未处理异常";ShowError(new ConversionException("程序",e.Message,"保存日志并报告此异常。",e.ToString()));}finally{StopElapsed();if(active!=null){active.Dispose();active=null;}if(cts!=null){cts.Dispose();cts=null;}if(temporaryFonts!=null)temporaryFonts.Dispose();batchFontFiles=new string[0];SetBatchControls(true);start.Enabled=!customCanvasInvalid;cancel.Enabled=false;remove.Enabled=true;clear.Enabled=true;progress.Style=ProgressBarStyle.Blocks;if(closeAfterBatch&&!muxRunning)BeginInvoke((Action)Close);}
     }
     async Task<List<string>> ConvertOne(string source,string avs2,string filter,int index,HashSet<string> usedNames,CancellationToken token){
         if(engine.SelectedIndex==1)return await ConvertModern(source,index,usedNames,token);
                info=AssParser.Read(source);WarnMissingFonts(source,info);double rate=double.Parse(fps.Text,CultureInfo.InvariantCulture);int frames=(int)Math.Ceiling((info.LastEnd+2.0)*rate);int[] wh=Resolution();string destination=ResolveOutputDirectory(source),baseName=ReserveOutputName(source,destination,usedNames);
-        string workRoot=Path.Combine(Path.GetTempPath(),"StandaloneAssRocket");Directory.CreateDirectory(workRoot);string work=Path.Combine(workRoot,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+index.ToString("D3")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));Directory.CreateDirectory(work);try{string safeAss=Path.Combine(work,"input.ass"),safeFilter=Path.Combine(work,"subtitle-filter.dll");AssParser.WriteConversionCopy(source,safeAss,info);File.Copy(filter,safeFilter,true);string script=Path.Combine(work,"render.avs");File.WriteAllText(script,"LoadPlugin(\""+Avs(safeFilter)+"\")\r\nMaskSubMod(\""+Avs(safeAss)+"\", "+wh[0]+", "+wh[1]+", "+rate.ToString("0.##############",CultureInfo.InvariantCulture)+", "+frames+")\r\n",new UTF8Encoding(false));
+        string workRoot=Path.Combine(Path.GetTempPath(),"StandaloneAssRocket");Directory.CreateDirectory(workRoot);string work=Path.Combine(workRoot,DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+index.ToString("D3")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));Directory.CreateDirectory(work);try{string safeAss=Path.Combine(work,"input.ass"),safeFilter=Path.Combine(work,"subtitle-filter.dll");AssParser.WriteConversionCopy(source,safeAss,info,true);Log("INFO","AviSynth 字幕编码","临时 ASS 已统一为 UTF-8 BOM。",null);File.Copy(filter,safeFilter,true);string script=Path.Combine(work,"render.avs");File.WriteAllText(script,"LoadPlugin(\""+Avs(safeFilter)+"\")\r\nMaskSubMod(\""+Avs(safeAss)+"\", "+wh[0]+", "+wh[1]+", "+rate.ToString("0.##############",CultureInfo.InvariantCulture)+", "+frames+")\r\n",new UTF8Encoding(false));
         status.Text="["+index+"/"+queue.Items.Count+"] "+Path.GetFileName(source);Log("INFO","开始任务 "+index+"/"+queue.Items.Count,source+Environment.NewLine+"事件 "+info.Events+"，画布 "+wh[0]+"×"+wh[1]+"，帧数 "+frames+"，工作目录 "+work,null);
         var outputs=new List<string>();if(format.SelectedIndex==0||format.SelectedIndex==2)outputs.Add(Path.Combine(destination,baseName+".sup"));if(format.SelectedIndex==1||format.SelectedIndex==2)outputs.Add(Path.Combine(destination,baseName+".xml"));
-        foreach(string target in outputs){string staged=Path.Combine(work,Path.GetFileName(target));await RunTool(avs2,Args(staged,script,baseName,rate),work,token);Validate(staged,rate,info.LastEnd);if(IsNonStandardCanvas())CustomCanvas.ValidateOutput(staged,wh[0],wh[1]);Publish(staged,target);Validate(target,rate,info.LastEnd);Log("INFO","输出验证通过",target+"（"+new FileInfo(target).Length.ToString("N0")+" 字节）",null);}return outputs;}finally{DeleteWorkDirectory(work);}
+        foreach(string target in outputs){string staged=Path.Combine(work,"output"+Path.GetExtension(target));await RunTool(avs2,Args(staged,script,InternalBaseName,rate),work,token);Validate(staged,rate,info.LastEnd);if(IsNonStandardCanvas())CustomCanvas.ValidateOutput(staged,wh[0],wh[1]);Publish(staged,target);Validate(target,rate,info.LastEnd);Log("INFO","输出验证通过",target+"（"+new FileInfo(target).Length.ToString("N0")+" 字节）",null);}return outputs;}finally{DeleteWorkDirectory(work);}
     }
     async Task<List<string>> ConvertModern(string source,int index,HashSet<string> usedNames,CancellationToken token){
         info=AssParser.Read(source);WarnMissingFonts(source,info);double rate=double.Parse(fps.Text,CultureInfo.InvariantCulture);string destination=ResolveOutputDirectory(source),baseName=ReserveOutputName(source,destination,usedNames);
         string workRoot=Path.Combine(Path.GetTempPath(),"StandaloneAssRocket"),work=Path.Combine(workRoot,"modern-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+index.ToString("D3")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));Directory.CreateDirectory(work);bool completed=false;try{
             string modern=Path.Combine(tools,"modern"),super=Path.Combine(tools,"super","SUPer_CLI.exe");if(!File.Exists(Path.Combine(modern,"ass2bdnxml.exe")))throw new ConversionException("现代核心","缺少 ass2bdnxml v0.7h。","重新解压完整运行包。");if(!File.Exists(Path.Combine(modern,"libunibreak-7.dll")))throw new ConversionException("现代核心","缺少 libunibreak-7.dll，ass2bdnxml 无法启动。","请使用完整发布包；不要单独移动 EXE。");if((format.SelectedIndex==0||format.SelectedIndex==2)&&!File.Exists(super))throw new ConversionException("现代核心","缺少 SUPer CLI。","重新解压完整运行包。");
-            CopyDirectory(modern,work);string safeAss=Path.Combine(work,"input.ass");AssParser.WriteConversionCopy(source,safeAss,info);string customFonts=batchFontFiles.Length>0?FontDirectory.Stage(batchFontFiles,work):null;string args="-v "+RenderResolutionName()+" -f "+rate.ToString(CultureInfo.InvariantCulture)+" --floor-ms -t \""+baseName+"\" -l \""+SafeName(language.Text)+"\"";if(customFonts!=null)args+=" --fontdir \""+customFonts+"\"";if(hdr.Checked)args+=" --dim "+dim.Value.ToString(CultureInfo.InvariantCulture);if(format.SelectedIndex==1&&ResolutionName()!="1440p"&&ResolutionName()!="2160p"&&palette.Checked)args+=" -q 255 -r";args+=" \""+safeAss+"\"";
+            CopyDirectory(modern,work);string safeAss=Path.Combine(work,"input.ass");AssParser.WriteConversionCopy(source,safeAss,info);
+            int guards=AssParser.GuardFadeStarts(safeAss);
+            if(guards>0)Log("INFO","淡入采样","已在临时 ASS 中保护 "+guards+" 个淡入起点。",null);
+            string customFonts=batchFontFiles.Length>0?FontDirectory.Stage(batchFontFiles,work):null;string args="-v "+RenderResolutionName()+" -f "+rate.ToString(CultureInfo.InvariantCulture)+" --floor-ms -t \""+InternalBaseName+"\" -l \""+SafeLanguage(language.Text)+"\"";if(customFonts!=null)args+=" --fontdir \""+customFonts+"\"";if(hdr.Checked)args+=" --dim "+dim.Value.ToString(CultureInfo.InvariantCulture);if(format.SelectedIndex==1&&ResolutionName()!="1440p"&&ResolutionName()!="2160p"&&palette.Checked)args+=" -q 255 -r";args+=" \""+safeAss+"\"";
             status.Text="["+index+"/"+queue.Items.Count+"] 现代核心："+Path.GetFileName(source);Log("INFO","现代核心渲染",source+Environment.NewLine+(hdr.Checked?"HDR BT.2020，亮度缩减 "+dim.Value+"%":"SDR BT.709")+"，"+ResolutionName(),null);await RunTool(Path.Combine(work,"ass2bdnxml.exe"),args,work,token);
             string xml=Path.Combine(work,"bdn.xml");if(ResolutionName()=="1440p"||ResolutionName()=="2160p")ScaleBdn(xml,Resolution()[0],Resolution()[1]);Validate(xml,rate,info.LastEnd);
             if(BdnLastEnd(xml,rate)+0.5<info.LastEnd){
@@ -254,9 +305,59 @@ sealed partial class MainForm:Form {
                 if(BdnLastEnd(xml,rate)+0.5<info.LastEnd)throw new ConversionException("BDN 验证","重试后 BDN 仍缺少 ASS 尾部字幕。","查看保留的 BDN XML 和工作目录。",work);
             }
             var outputs=new List<string>();
-            if(format.SelectedIndex==0||format.SelectedIndex==2){string stagedSup=Path.Combine(work,baseName+".sup"),finalSup=Path.Combine(destination,baseName+".sup");string superArgs="-i \""+xml+"\" -b "+(hdr.Checked?"2020":"709")+" -q 3 -t 4 -y \""+stagedSup+"\"";using(var config=await SuperConfigLease.Acquire(Path.GetDirectoryName(super),gpu.Checked,token)){Log("INFO","SUPer 计算模式",gpu.Checked?"OpenCL 加速已启用（设备支持由上游检测）":"CPU 模式；已关闭 OpenCL 图像计算。",null);await RunTool(super,superArgs,work,token);}Validate(stagedSup,rate,info.LastEnd);Publish(stagedSup,finalSup);Validate(finalSup,rate,info.LastEnd);outputs.Add(finalSup);}
+            if(format.SelectedIndex==0||format.SelectedIndex==2){
+                string stagedSup=Path.Combine(work,"output.sup"),finalSup=Path.Combine(destination,baseName+".sup");
+                string encoder=Path.Combine(tools,"super","lib","FramePgs.exe");
+                bool encoded=false;
+                if(fastEffects.Checked&&!hdr.Checked&&!gpu.Checked&&File.Exists(encoder)&&DenseEffects(xml,rate)){
+                    Log("INFO","密集特效逐帧加速","软件播放 · CPU 并行编码 · BT.709 · libimagequant。蓝光制作请关闭逐帧加速。",null);
+                    try{
+                        string fastPath=Path.Combine(work,"frames.sup");
+                        await RunTool(encoder,"\""+xml+"\" \""+fastPath+"\"",work,token);
+                        Validate(fastPath,rate,info.LastEnd);
+                        stagedSup=fastPath;encoded=true;
+                    }catch(ConversionException ex){
+                        token.ThrowIfCancellationRequested();
+                        Log("WARN","逐帧加速失败，改用 SUPer",ex.Details,null);
+                    }
+                }
+                if(!encoded){
+                    string superArgs="-i \""+xml+"\" -b "+(hdr.Checked?"2020":"709")+" -q 3 -t 4 -y \""+stagedSup+"\"";
+                    using(var config=await SuperConfigLease.Acquire(Path.GetDirectoryName(super),gpu.Checked,token)){
+                        Log("INFO","SUPer 计算模式",gpu.Checked?"OpenCL 加速已启用（设备支持由上游检测）":"CPU 模式；已关闭 OpenCL 图像计算。",null);
+                        await RunTool(super,superArgs,work,token);
+                    }
+                    Validate(stagedSup,rate,info.LastEnd);
+                }
+                token.ThrowIfCancellationRequested();Publish(stagedSup,finalSup);
+                Validate(finalSup,rate,info.LastEnd);outputs.Add(finalSup);
+                Log("INFO","输出验证通过",finalSup+"（"+new FileInfo(finalSup).Length.ToString("N0")+" 字节）",null);
+            }
             if(format.SelectedIndex==1||format.SelectedIndex==2){string finalXml=Path.Combine(destination,baseName+".xml");Publish(xml,finalXml);Validate(finalXml,rate,info.LastEnd);outputs.Add(finalXml);}completed=true;return outputs;
         }finally{if(completed)DeleteWorkDirectory(work);else Log("WARN","已保留失败任务的临时文件",work,"可检查 BDN XML、PNG 和 SUP。");}
+    }
+    // Use the independent-frame path only for sustained, near-frame-rate effects.
+    // Ordinary captions retain SUPer's compression and decoder scheduling.
+    static bool DenseEffects(string path,double rate){
+        var doc=new XmlDocument{XmlResolver=null};doc.Load(path);
+        var events=doc.SelectNodes("/BDN/Events/Event");
+        if(events.Count<48||events.Count>30000)return false;
+        int run=0,nominal=(int)Math.Round(rate);
+        long last=-1;
+        foreach(XmlElement e in events){
+            long start=BdnFrame(e.GetAttribute("InTC"),nominal),end=BdnFrame(e.GetAttribute("OutTC"),nominal);
+            if(start<0||end<=start)return false;
+            if(start!=last||end-start>2)run=0;
+            if(end-start<=2&&++run>=24)return true;
+            last=end;
+        }
+        return false;
+    }
+    static long BdnFrame(string value,int fps){
+        string[] parts=value.Split(':');int h,m,s,f;
+        if(parts.Length!=4||!int.TryParse(parts[0],out h)||!int.TryParse(parts[1],out m)||
+           !int.TryParse(parts[2],out s)||!int.TryParse(parts[3],out f))return -1;
+        return ((h*60L+m)*60+s)*fps+f;
     }
     static double BdnLastEnd(string xml,double rate){
         var d=new XmlDocument();d.Load(xml);int nominal=(int)Math.Round(rate);double last=0;
@@ -272,14 +373,66 @@ sealed partial class MainForm:Form {
     static void ScaleBdn(string xmlPath,int targetWidth,int targetHeight){var d=new XmlDocument();d.Load(xmlPath);var format=d.SelectSingleNode("//Format");if(format==null)throw new ConversionException("高分辨率 BDN","BDN XML 缺少 Format 节点。","保留日志和输入文件用于诊断。");int sourceWidth=1920,sourceHeight=1080;int.TryParse(format.Attributes["VideoFormat"]==null?"":Regex.Match(format.Attributes["VideoFormat"].Value,@"\d+").Value,out sourceHeight);if(sourceHeight==720)sourceWidth=1280;double sx=targetWidth/(double)sourceWidth,sy=targetHeight/(double)sourceHeight;format.Attributes["VideoFormat"].Value=targetHeight+"p";foreach(XmlNode g in d.SelectNodes("//Graphic")){string path=Path.Combine(Path.GetDirectoryName(xmlPath),g.InnerText.Trim());int w=int.Parse(g.Attributes["Width"].Value),h=int.Parse(g.Attributes["Height"].Value),x=int.Parse(g.Attributes["X"].Value),y=int.Parse(g.Attributes["Y"].Value);int nw=(int)Math.Round(w*sx),nh=(int)Math.Round(h*sy);using(var source=Image.FromFile(path))using(var bitmap=new Bitmap(nw,nh,System.Drawing.Imaging.PixelFormat.Format32bppArgb))using(var graphics=Graphics.FromImage(bitmap)){graphics.CompositingMode=System.Drawing.Drawing2D.CompositingMode.SourceCopy;graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;graphics.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;graphics.DrawImage(source,0,0,nw,nh);string temp=path+".scaled.png";bitmap.Save(temp,System.Drawing.Imaging.ImageFormat.Png);source.Dispose();File.Delete(path);File.Move(temp,path);}g.Attributes["Width"].Value=nw.ToString();g.Attributes["Height"].Value=nh.ToString();g.Attributes["X"].Value=((int)Math.Round(x*sx)).ToString();g.Attributes["Y"].Value=((int)Math.Round(y*sy)).ToString();}d.Save(xmlPath);}
     void CleanLegacyWorkDirectories(string directory){try{string parent=Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;foreach(string path in Directory.GetDirectories(directory,".work-*",SearchOption.TopDirectoryOnly)){string full=Path.GetFullPath(path);if(full.StartsWith(parent,StringComparison.OrdinalIgnoreCase))Directory.Delete(full,true);}}catch(Exception e){Log("WARN","旧缓存清理失败",e.Message,"可关闭占用文件的程序后手动删除输出目录中的 .work-* 文件夹。");}}
     void DeleteWorkDirectory(string work){try{string root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"StandaloneAssRocket")).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;string full=Path.GetFullPath(work);if(full.StartsWith(root,StringComparison.OrdinalIgnoreCase)&&Directory.Exists(full))Directory.Delete(full,true);}catch(Exception e){Log("WARN","临时文件清理失败",work+Environment.NewLine+e.Message,"文件可能仍被转换组件占用，退出程序后可手动删除。");}}
-    void Publish(string staged,string target){try{Directory.CreateDirectory(Path.GetDirectoryName(target));if(staged.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)){var d=new XmlDocument();d.Load(staged);foreach(XmlNode g in d.SelectNodes("//Graphic")){string name=g.InnerText.Trim();string source=Path.Combine(Path.GetDirectoryName(staged),name),destination=Path.Combine(Path.GetDirectoryName(target),name);if(!File.Exists(source))throw new ConversionException("输出发布","找不到 BDN 引用的 PNG。","保留临时目录和日志用于诊断。",source);File.Copy(source,destination,true);}File.Copy(staged,target,true);}else File.Copy(staged,target,true);}catch(ConversionException){throw;}catch(Exception e){throw new ConversionException("输出发布","转换已完成，但无法复制到输出目录。","检查输出目录权限、同名文件占用和磁盘空间。",target+Environment.NewLine+e);}}
-    string Args(string target,string script,string title,double rate){return "-t \""+title+"\" -l \""+SafeName(language.Text)+"\" -v "+CompatibilityFormatName()+" -f "+rate.ToString(CultureInfo.InvariantCulture)+" -a"+(autocrop.Checked?1:0)+" -p"+(palette.Checked?1:0)+" -b"+(buffer.Checked?1:0)+" -z"+(strict.Checked?1:0)+" -e0 -n0 -u0 -m3 -o \""+target+"\" \""+script+"\"";}
+    static void CopyNew(string source,string target){
+        bool created=false;
+        try{
+            using(var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                created=true;input.CopyTo(output);output.Flush(true);
+            }
+        }catch{
+            if(created){try{File.Delete(target);}catch{}}
+            throw;
+        }
+    }
+    static string PublishGraphicSource(string stagedDirectory,string graphic){
+        if(String.IsNullOrWhiteSpace(graphic))throw new ConversionException("输出发布","BDN 引用了空的 PNG 路径。","保留临时目录和日志用于诊断。",stagedDirectory);
+        string source;
+        try{source=Path.GetFullPath(Path.Combine(stagedDirectory,graphic));}
+        catch(Exception e){throw new ConversionException("输出发布","BDN 引用的 PNG 路径无效。","保留临时目录和日志用于诊断。",graphic+Environment.NewLine+e.Message);}
+        string parent=(Path.GetDirectoryName(source)??"").TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+        string root=stagedDirectory.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+        if(!String.Equals(parent,root,StringComparison.OrdinalIgnoreCase))throw new ConversionException("输出发布","BDN 引用的 PNG 不在暂存目录中。","保留临时目录和日志用于诊断。",graphic);
+        if(!String.Equals(Path.GetExtension(source),".png",StringComparison.OrdinalIgnoreCase))throw new ConversionException("输出发布","BDN 引用的文件不是 PNG。","保留临时目录和日志用于诊断。",graphic);
+        if(!File.Exists(source))throw new ConversionException("输出发布","找不到 BDN 引用的 PNG。","保留临时目录和日志用于诊断。",source);
+        if((File.GetAttributes(source)&FileAttributes.ReparsePoint)!=0)throw new ConversionException("输出发布","BDN 引用的 PNG 是重解析点，已拒绝发布。","保留临时目录和日志用于诊断。",source);
+        return source;
+    }
+    void Publish(string staged,string target){
+        var created=new List<string>();
+        try{
+            string targetDirectory=Path.GetDirectoryName(target);Directory.CreateDirectory(targetDirectory);
+            if(staged.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)){
+                var d=new XmlDocument();d.Load(staged);
+                string stagedDirectory=Path.GetFullPath(Path.GetDirectoryName(staged)),finalBase=Path.GetFileNameWithoutExtension(target);
+                var names=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);int index=0;
+                foreach(XmlNode g in d.SelectNodes("//Graphic")){
+                    string graphic=g.InnerText.Trim(),finalName;
+                    if(!names.TryGetValue(graphic,out finalName)){
+                        string source=PublishGraphicSource(stagedDirectory,graphic);
+                        finalName=finalBase+"_"+(index++).ToString("D6")+".png";
+                        string destination=Path.Combine(targetDirectory,finalName);
+                        CopyNew(source,destination);created.Add(destination);names.Add(graphic,finalName);
+                    }
+                    g.InnerText=finalName;
+                }
+                using(var stream=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None)){created.Add(target);d.Save(stream);}
+            }else{CopyNew(staged,target);created.Add(target);}
+        }catch(ConversionException){foreach(string path in created){try{File.Delete(path);}catch{}}throw;}
+        catch(Exception e){foreach(string path in created){try{File.Delete(path);}catch{}}throw new ConversionException("输出发布","转换已完成，但无法复制到输出目录。","检查输出目录权限、同名文件占用和磁盘空间。",target+Environment.NewLine+e);}
+    }
+    string Args(string target,string script,string title,double rate){return "-t \""+title+"\" -l \""+SafeLanguage(language.Text)+"\" -v "+CompatibilityFormatName()+" -f "+rate.ToString(CultureInfo.InvariantCulture)+" -a"+(autocrop.Checked?1:0)+" -p"+(palette.Checked?1:0)+" -b"+(buffer.Checked?1:0)+" -z"+(strict.Checked?1:0)+" -e0 -n0 -u0 -m3 -o \""+target+"\" \""+script+"\"";}
     async Task RunTool(string file,string args,string work,CancellationToken token){
+        var timer=Stopwatch.StartNew();int discarded=0;
         Log("INFO","启动 "+Path.GetFileNameWithoutExtension(file),file+" "+args,null);var tail=new List<string>();active=new Process{StartInfo=new ProcessStartInfo(file,args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.Default,StandardErrorEncoding=Encoding.Default},EnableRaisingEvents=true};
-        DataReceivedEventHandler read=(s,e)=>{if(e.Data==null)return;BeginInvoke((Action)(()=>{LogRaw(e.Data);status.Text=e.Data.Length>70?e.Data.Substring(0,70):e.Data;}));lock(tail){tail.Add(e.Data);if(tail.Count>80)tail.RemoveAt(0);}};active.OutputDataReceived+=read;active.ErrorDataReceived+=read;
+        DataReceivedEventHandler read=(s,e)=>{if(e.Data==null)return;if(e.Data.Contains("Discarded event at"))Interlocked.Increment(ref discarded);BeginInvoke((Action)(()=>{LogRaw(e.Data);status.Text=e.Data.Length>70?e.Data.Substring(0,70):e.Data;}));lock(tail){tail.Add(e.Data);if(tail.Count>80)tail.RemoveAt(0);}};active.OutputDataReceived+=read;active.ErrorDataReceived+=read;
         try{if(!active.Start())throw new ConversionException("启动","无法启动 "+Path.GetFileName(file)+"。","检查安全软件和文件权限。");active.BeginOutputReadLine();active.BeginErrorReadLine();using(token.Register(()=>{try{if(active!=null&&!active.HasExited)active.Kill();}catch{}})){await Task.Run(()=>active.WaitForExit());}token.ThrowIfCancellationRequested();int code=active.ExitCode;if(code!=0){string details;lock(tail)details=String.Join(Environment.NewLine,tail);throw Classify(Path.GetFileName(file),code,details);}}
         catch(System.ComponentModel.Win32Exception e){throw new ConversionException("启动","无法运行转换组件："+e.Message,"确认 Windows 允许执行 tools 目录中的程序。",e.ToString());}
-        finally{if(active!=null){active.Dispose();active=null;}}
+        finally{
+            if(active!=null){active.Dispose();active=null;}
+            Log("INFO",Path.GetFileNameWithoutExtension(file)+" 耗时",timer.Elapsed.TotalSeconds.ToString("F2")+" 秒",null);
+            if(discarded>0)Log("WARN","SUPer 舍弃了 "+discarded+" 个画面事件","部分动态特效可能不够流畅。",null);
+        }
     }
     ConversionException Classify(string tool,int code,string details){string l=details.ToLowerInvariant();if(l.Contains("avisynth")||l.Contains("avis"))return new ConversionException("AviSynth","AviSynth 无法加载或读取渲染脚本。","确认安装 32 位 AviSynth+；检查滤镜架构与 ASS 路径。",details);if(l.Contains("png")||l.Contains("output"))return new ConversionException("输出写入","无法写入 PNG、XML 或 SUP。","检查输出目录权限、磁盘空间和路径长度。",details);return new ConversionException("转换核心",tool+" 退出码 "+code,"查看下方原始输出；检查字幕、滤镜、字体和参数。",details);}
     void Validate(string target,double rate,double expectedEnd){
@@ -294,7 +447,61 @@ sealed partial class MainForm:Form {
     string ResolutionName(){if(IsCustomResolution())return ((int)customWidth.Value).ToString(CultureInfo.InvariantCulture)+"x"+((int)customHeight.Value).ToString(CultureInfo.InvariantCulture);string value=resolution.SelectedItem==null?"1080p":resolution.SelectedItem.ToString();return value.StartsWith("720p")?"720p":value.StartsWith("1440p")?"1440p":value.StartsWith("2160p")?"2160p":"1080p";}
     string RenderResolutionName(){return ResolutionName()=="720p"?"720p":"1080p";}
     static string Avs(string p){return p.Replace("\\","/").Replace("\"","\\\"");}
-    static string SafeName(string s){string v=Regex.Replace(s??"","[^A-Za-z0-9._-]+","_").Trim('_');return String.IsNullOrWhiteSpace(v)?"subtitle":v;}
+    const int MaxBaseBytes=244,MaxPathChars=259;const string ReservedGraphicSuffix="_000000.png",InternalBaseName="subtitle";
+    static string ClampName(string value,int maxChars){
+        string v=TruncateChars(value,maxChars);
+        if(v.Length==0||String.IsNullOrWhiteSpace(v)||v=="."||v=="..")v=TruncateChars("subtitle",maxChars);
+        return v;
+    }
+    static string TruncateChars(string value,int maxChars){
+        if(maxChars<=0)return "";if(value.Length<=maxChars)return value;
+        int length=maxChars;
+        if(length>0&&Char.IsHighSurrogate(value[length-1])&&length<value.Length&&Char.IsLowSurrogate(value[length]))length--;
+        return value.Substring(0,length);
+    }
+    static string SafeName(string s){
+        string source=s??"";try{source=source.Normalize(NormalizationForm.FormC);}catch(ArgumentException){}
+        var builder=new StringBuilder(source.Length);bool hasLegal=false;
+        for(int i=0;i<source.Length;i++){
+            char c=source[i];
+            if(Char.IsHighSurrogate(c)&&i+1<source.Length&&Char.IsLowSurrogate(source[i+1])){builder.Append(c).Append(source[++i]);hasLegal=true;continue;}
+            if(Char.IsSurrogate(c)||IsInvalidNameChar(c)){builder.Append('_');continue;}
+            builder.Append(c);if(!Char.IsWhiteSpace(c))hasLegal=true;
+        }
+        string v=TruncateUtf8(builder.ToString(),MaxBaseBytes);
+        if(!hasLegal||v.Length==0||String.IsNullOrWhiteSpace(v)||v=="."||v=="..")return "subtitle";return v;
+    }
+    static bool IsInvalidNameChar(char c){return Char.IsControl(c)||c=='/'||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|';}
+    static string TruncateUtf8(string value,int maxBytes){
+        if(maxBytes<=0)return "";if(Encoding.UTF8.GetByteCount(value)<=maxBytes)return value;
+        var builder=new StringBuilder(value.Length);int used=0;
+        for(int i=0;i<value.Length;i++){
+            char c=value[i];int bytes;
+            if(Char.IsHighSurrogate(c)&&i+1<value.Length&&Char.IsLowSurrogate(value[i+1])){bytes=4;if(used+bytes>maxBytes)break;builder.Append(c).Append(value[++i]);}
+            else if(Char.IsSurrogate(c)){continue;}
+            else{bytes=c<0x80?1:c<0x800?2:3;if(used+bytes>maxBytes)break;builder.Append(c);}
+            used+=bytes;
+        }
+        return builder.ToString();
+    }
+    static string AppendSuffix(string stem,int suffix,int maxBytes,int maxChars){
+        string digits=suffix.ToString(CultureInfo.InvariantCulture),tag="_"+digits;
+        if(tag.Length>maxChars)return TruncateChars(digits,maxChars);
+        int maxStem=Math.Max(0,maxBytes-Encoding.UTF8.GetByteCount(tag)),maxStemChars=maxChars-tag.Length;
+        string head=TruncateChars(TruncateUtf8(stem,maxStem),maxStemChars);if(head.Length==0)head=TruncateChars(TruncateUtf8("subtitle",maxStem),maxStemChars);
+        return head.Length==0?TruncateChars(tag,maxChars):head+tag;
+    }
+    static bool OutputBaseExists(string directory,string candidate){
+        if(File.Exists(Path.Combine(directory,candidate+".sup"))||File.Exists(Path.Combine(directory,candidate+".xml")))return true;
+        if(!Directory.Exists(directory))return false;
+        string prefix=candidate+"_";
+        foreach(string entry in Directory.EnumerateFiles(directory)){
+            string fileName=Path.GetFileName(entry);
+            if(fileName.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)&&fileName.EndsWith(".png",StringComparison.OrdinalIgnoreCase))return true;
+        }
+        return false;
+    }
+    static string SafeLanguage(string s){string v=Regex.Replace(s??"","[^A-Za-z0-9_-]+","_").Trim('_');return String.IsNullOrEmpty(v)?"und":v;}
     void Cancel(){if(cts!=null){cancel.Enabled=false;cts.Cancel();}}
     void ShowError(ConversionException e){Log("ERROR",e.Stage+"："+e.Message,e.Details,e.Advice);MessageBox.Show(this,e.Message+"\r\n\r\n处理建议："+e.Advice,"转换失败 · "+e.Stage,MessageBoxButtons.OK,MessageBoxIcon.Error);}
     void Log(string level,string title,string details,string advice){LogRaw(DateTime.Now.ToString("HH:mm:ss")+" ["+level+"] "+title);if(!String.IsNullOrWhiteSpace(details))LogRaw("  "+details.Replace("\r\n","\r\n  "));if(!String.IsNullOrWhiteSpace(advice))LogRaw("  处理建议："+advice);}

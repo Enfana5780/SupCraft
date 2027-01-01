@@ -1104,7 +1104,7 @@ namespace SupCraft.Media
         {
             List<string> args = new List<string>();
             args.Add("--ui-language");
-            args.Add("en_US");
+            args.Add(IsWindows ? "en" : "en_US");
             args.Add("-o");
             args.Add(tempOutput);
             for (int i = 0; i < videoTracks.Count; i++)
@@ -1134,7 +1134,7 @@ namespace SupCraft.Media
         {
             List<string> args = new List<string>();
             args.Add("--ui-language");
-            args.Add("en_US");
+            args.Add(IsWindows ? "en" : "en_US");
             args.Add("-J");
             args.Add(path);
             List<string> processWarnings = new List<string>();

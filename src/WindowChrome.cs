@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
@@ -11,20 +11,24 @@ sealed class CaptionButton:Button {
     public CaptionButton(string kind,string name){Kind=kind;AccessibleName=name;AccessibleRole=AccessibleRole.PushButton;TabStop=true;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;BackColor=UiTheme.Background;Cursor=Cursors.Hand;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);}
     protected override void OnMouseEnter(EventArgs e){hover=true;Invalidate();base.OnMouseEnter(e);}
     protected override void OnMouseLeave(EventArgs e){hover=false;Invalidate();base.OnMouseLeave(e);}
+    protected override void OnEnabledChanged(EventArgs e){Invalidate();base.OnEnabledChanged(e);}
+    protected override void OnGotFocus(EventArgs e){Invalidate();base.OnGotFocus(e);}
+    protected override void OnLostFocus(EventArgs e){Invalidate();base.OnLostFocus(e);}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;g.Clear(UiTheme.Background);
-        // Draw the caption glyphs in logical pixels, like the rest of the UI.
         float scale=UiTheme.Pixels(this,100)/100F;
         g.ScaleTransform(scale,scale);int logicalWidth=(int)(Width/scale),logicalHeight=(int)(Height/scale);
-        if(hover)UiTheme.Fill(g,new Rectangle(0,0,logicalWidth-1,logicalHeight-1),7,Kind=="close"?Color.FromArgb(220,54,65):UiTheme.CaptionHover);
-        using(var pen=new Pen(hover&&Kind=="close"?Color.White:UiTheme.Body,1.5F)){
+        if(hover)UiTheme.Fill(g,new Rectangle(0,0,logicalWidth-1,logicalHeight-1),8,Kind=="close"?Color.FromArgb(220,54,65):UiTheme.CaptionHover);
+        Color glyph=hover&&Kind=="close"?Color.White:UiTheme.Body;
+        using(var pen=new Pen(glyph,1.5F)){
+            pen.StartCap=LineCap.Round;pen.EndCap=LineCap.Round;
             int x=logicalWidth/2,y=logicalHeight/2;
             if(Kind=="minimize")g.DrawLine(pen,x-5,y+3,x+5,y+3);
             else if(Kind=="close"){g.DrawLine(pen,x-5,y-5,x+5,y+5);g.DrawLine(pen,x+5,y-5,x-5,y+5);}
             else if(FindForm()!=null&&FindForm().WindowState==FormWindowState.Maximized){g.DrawRectangle(pen,x-3,y-6,9,9);using(var brush=new SolidBrush(hover?UiTheme.CaptionHover:UiTheme.Background))g.FillRectangle(brush,x-6,y-3,9,9);g.DrawRectangle(pen,x-6,y-3,9,9);}
             else g.DrawRectangle(pen,x-5,y-5,10,10);
         }
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(5,5,logicalWidth-10,logicalHeight-10));
+        if(Focused&&ShowFocusCues){using(var pen=new Pen(UiTheme.Accent,1.8F))using(var path=UiTheme.Round(new Rectangle(3,3,Math.Max(1,logicalWidth-7),Math.Max(1,logicalHeight-7)),6))g.DrawPath(pen,path);}
     }
 }
 
@@ -53,26 +57,40 @@ sealed partial class MainForm {
         Resize+=(s,e)=>{if(maximizeButton!=null)maximizeButton.Invalidate();};
     }
     void LayoutChrome(){
-        if(closeButton==null)return;int width=U(46),height=U(36),y=U(10);
-        closeButton.SetBounds(headerPanel.Width-width,y,width,height);maximizeButton.SetBounds(headerPanel.Width-2*width-U(4),y,width,height);minimizeButton.SetBounds(headerPanel.Width-3*width-U(8),y,width,height);
-        if(themeButton!=null)themeButton.SetBounds(minimizeButton.Left-U(116),U(12),U(104),U(32));
+        if(closeButton==null)return;
+        int width=U(46),height=U(36),y=U(14),square=U(36),gap=U(8);
+        closeButton.SetBounds(headerPanel.Width-width,y,width,height);
+        maximizeButton.SetBounds(headerPanel.Width-2*width-U(4),y,width,height);
+        minimizeButton.SetBounds(headerPanel.Width-3*width-U(8),y,width,height);
+        int right=minimizeButton.Left-gap;
+        if(themeButton!=null){themeButton.SetBounds(right-square,y,square,height);right=themeButton.Left-gap;}
+        if(githubButton!=null)githubButton.SetBounds(right-square,y,square,height);
+    }
+    bool HeaderInteractiveAt(Point local){
+        if(headerPanel==null||local.X<0||local.Y<0||local.X>=headerPanel.Width||local.Y>=headerPanel.Height)return false;
+        if(mediaTabs!=null&&mediaTabs.Visible&&mediaTabs.Bounds.Contains(local))return true;
+        foreach(Control c in headerPanel.Controls)if((c is ActionButton||c is CaptionButton)&&c.Visible&&c.Bounds.Contains(local))return true;
+        return false;
     }
     void ToggleMaximize(){WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;LayoutInterface();}
     protected override CreateParams CreateParams {get{var cp=base.CreateParams;cp.Style=(cp.Style&~0x00C00000)|0x00040000|0x00020000|0x00010000|0x00080000;return cp;}}
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);UpdateChromeTheme();}
     void UpdateChromeTheme(){if(!IsHandleCreated)return;try{int corners=2;DwmSetWindowAttribute(Handle,33,ref corners,4);int dark=UiTheme.IsDark?1:0;DwmSetWindowAttribute(Handle,20,ref dark,4);Color color=UiTheme.Line;int border=color.R|(color.G<<8)|(color.B<<16);DwmSetWindowAttribute(Handle,34,ref border,4);}catch(DllNotFoundException){}catch(EntryPointNotFoundException){}}
     protected override void WndProc(ref Message m){
-        // DefWindowProc otherwise paints a standard caption on reactivation,
-        // even though NCCALCSIZE has made the entire window client area.
         if(m.Msg==0x85){m.Result=IntPtr.Zero;return;}
         if(m.Msg==0x86&&WindowState!=FormWindowState.Minimized){m.Result=new IntPtr(1);return;}
         if(m.Msg==0x7C&&m.WParam.ToInt64()==-16){var style=(NativeStyle)Marshal.PtrToStructure(m.LParam,typeof(NativeStyle));style.NewStyle&=~0x00C00000;Marshal.StructureToPtr(style,m.LParam,false);}
         if(m.Msg==0x02E0&&uiReady){var suggested=(NativeRect)Marshal.PtrToStructure(m.LParam,typeof(NativeRect));ApplyUiScale((int)(m.WParam.ToInt64()&0xffff),Rectangle.FromLTRB(suggested.Left,suggested.Top,suggested.Right,suggested.Bottom),false);m.Result=IntPtr.Zero;return;}
         if(m.Msg==5){
             int previous=nativeSizeState;nativeSizeState=m.WParam.ToInt32();Rectangle restore=normalWindowBounds;base.WndProc(ref m);
-            // WinForms accounts for WS_THICKFRAME when restoring, even though
-            // NCCALCSIZE removes it. Preserve the actual borderless outer bounds.
-            if(nativeSizeState==0&&!restoringBounds){if(previous!=0&&!restore.IsEmpty){restoringBounds=true;Bounds=restore;restoringBounds=false;BeginInvoke((Action)(()=>{if(IsDisposed||WindowState!=FormWindowState.Normal)return;restoringBounds=true;Bounds=restore;normalWindowBounds=restore;restoringBounds=false;}));}normalWindowBounds=Bounds;}return;
+            if(nativeSizeState==0&&!restoringBounds){
+                if(previous!=0&&!restore.IsEmpty){
+                    restoringBounds=true;Bounds=restore;restoringBounds=false;
+                    BeginInvoke((Action)(()=>{if(IsDisposed||WindowState!=FormWindowState.Normal)return;restoringBounds=true;Bounds=restore;normalWindowBounds=restore;restoringBounds=false;}));
+                }
+                normalWindowBounds=Bounds;
+            }
+            return;
         }
         if(m.Msg==3){base.WndProc(ref m);if(!restoringBounds&&IsHandleCreated&&!IsZoomed(Handle)&&!IsIconic(Handle))normalWindowBounds=Bounds;return;}
         if(m.Msg==0x83){m.Result=IntPtr.Zero;return;}
@@ -87,7 +105,10 @@ sealed partial class MainForm {
             if(WindowState!=FormWindowState.Maximized){int edge=U(7);bool left=point.X<edge,right=point.X>=ClientSize.Width-edge,top=point.Y<edge,bottom=point.Y>=ClientSize.Height-edge;
                 hit=top?(left?13:right?14:12):bottom?(left?16:right?17:15):left?10:right?11:0;
             }
-            if(hit==0&&headerPanel!=null&&point.Y>=0&&point.Y<headerPanel.Bottom&&minimizeButton!=null&&point.X<headerPanel.Left+HeaderInteractiveLeft)hit=2;
+            if(hit==0&&headerPanel!=null&&minimizeButton!=null){
+                var local=new Point(point.X-headerPanel.Left,point.Y-headerPanel.Top);
+                if(!HeaderInteractiveAt(local)&&local.X>=0&&local.Y>=0&&local.X<headerPanel.Width&&local.Y<headerPanel.Height)hit=2;
+            }
             if(hit!=0){m.Result=new IntPtr(hit);return;}
         }
         base.WndProc(ref m);

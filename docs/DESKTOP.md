@@ -1,8 +1,14 @@
-# SupCraft macOS 1.0.0
+# SupCraft 桌面版 1.0.0
 
-适用于 macOS 15 及以上的 Apple Silicon Mac。构建版本取自 `macos/VERSION`。
+Windows 请在 64 位系统上解压整个目录后启动 SupCraft.exe，保留 tools 文件夹。需要 .NET Framework 4.8。只有兼容路线另需 32 位 AviSynth+。Mac 适用 Apple Silicon 和 macOS 15 以上，采用本机临时签名，未经 Apple 公证。
 
 右上角的 GitHub 图标在系统浏览器中打开 [SupCraft 仓库](https://github.com/Enfana5780/SupCraft)，旁边的月亮或太阳按钮切换深浅色主题。
+
+## Windows 字幕转换
+
+兼容核心会把提交给 AviSynth 的临时 ASS 统一写成带 BOM 的 UTF-8，避免 VSFilter 误读中文。原文件保持不变。
+
+现代核心默认开启「密集特效逐帧加速」。只有 720p 或 1080p 的 SDR 字幕检测到连续高频画面时才使用并行编码，保留每次画面变化，生成的 SUP 可能更大。此模式面向软件播放和 MKV 封装。制作蓝光光盘请取消勾选，使用 SUPer。普通字幕、HDR、GPU 模式和不支持的输入仍走 SUPer。
 
 ## 三个工作区
 
@@ -14,8 +20,13 @@
 
 ## 本地构建
 
+Windows 使用 build.ps1 和 package.ps1。设置环境变量 SUPCRAFT_MKV_DIR 指向含 mkvmerge.exe 及许可材料的目录。跨平台构建需 .NET SDK、Python 和 .NET Framework 4.8 引用程序集。
 
-Mac 完整工具链构建见 macos/README.md。本地测试包使用已核对的 0.8.0 应用资源，替换主程序并加入 mkvmerge 及其 libs/libQt6Core.6.dylib。应用输出目录须为空。未打入封装工具时，可单独安装 MKVToolNix。
+```sh
+python3 desktop-build-win.py --refs /path/to/.NETFramework/v4.8 --output /path/to/new-output --suffix win
+```
+
+Mac 上请按 [本机构建说明](../macos/README.md#从源码构建) 准备可选的 MKVToolNix 组件，再运行 python3.11 macos/build_macos.py 生成 DMG。以下命令仅用于复用已验证的旧应用资源，输出目录须为空。
 
 ```sh
 dotnet publish macos/SupCraft.Mac -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:DebugType=embedded -o /path/to/publish
@@ -24,11 +35,14 @@ python3 macos/verify_bundle.py /path/to/new/SupCraft.app
 dotnet run --project desktop/MediaChecks -c Release -- /path/to/seven.sup /path/to/demo.mkv /path/to/demo.sup /path/to/mkvmerge
 ```
 
+测试使用七条字幕样本、带一条 SRT 及附件和章节的 MKV、单条 SUP。封装测试只处理临时副本。Windows 本机回归入口为 tests/run-checks.ps1。
+
 ## 测试包材料
 
 | 上游包 | SHA-256 |
 | --- | --- |
 | [SupCraft Mac 0.8.0](https://github.com/Enfana5780/SupCraft/releases/download/v0.8/SupCraft-macOS-0.8.0-arm64.dmg) | a48632458f461cfd2bc29cad63ada6f4170e72b8b80afceb98eb3a8ce0ef5e3b |
 | [MKVToolNix Mac arm64](https://mkvtoolnix.download/macos/releases/104.0/MKVToolNix-104.0-1-arm64.dmg) | ce35092310e8f51a0cc0a1b5ba52fe2ca8fea8af4a8c0e4cf9f07bb70ecd3bd5 |
+| [MKVToolNix Windows x64](https://mkvtoolnix.download/windows/releases/104.0/mkvtoolnix-64-bit-104.0.7z) | 4d14b615819d2e106893d68114e45f7bbe8092dcb4c7c3599a0c0a52313321a9 |
 
-MKV 封装通过独立进程调用 MKVToolNix 的 mkvmerge 104.0（Moritz Bunkus 及贡献者，GPL v2 或更高版本）。测试包另含 Qt 6 Core。分发二进制前请核对各组件的许可和对应源码材料。
+桌面打包脚本生成的源码快照含桌面项目、构建脚本和 third_party 预编译组件。飞牛工程保存在仓库的 fnos 目录。历史二进制、[MKVToolNix 源码](https://mkvtoolnix.download/sources/) 和 Qt 等依赖的完整对应源码与构建材料尚需在公开分发前补齐核对。详见 THIRD-PARTY-NOTICES.md 和 legal/SOURCES.md。
